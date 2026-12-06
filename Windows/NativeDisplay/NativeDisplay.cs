@@ -31,9 +31,9 @@ public sealed class NativeDisplay : IDisposable {
     struct CreateInfo { public uint Size; public IntPtr Instance,HardwareIds,CompatibleIds,Container; public uint Capabilities;public IntPtr Description,Location,Security; }
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     delegate void Created(IntPtr device,int result,IntPtr context,IntPtr instance);
-    [DllImport("swdevice.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     static extern int SwDeviceCreate(string enumerator,string parent,ref CreateInfo info,uint count,IntPtr properties,Created callback,IntPtr context,out IntPtr device);
-    [DllImport("swdevice.dll",ExactSpelling=true)] static extern void SwDeviceClose(IntPtr device);
+    [DllImport("cfgmgr32.dll",ExactSpelling=true)] static extern void SwDeviceClose(IntPtr device);
     [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,uint revision,out IntPtr security,IntPtr size);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
@@ -81,7 +81,7 @@ public sealed class NativeDisplay : IDisposable {
         return false;
     }
     void OnCreated(IntPtr h,int result,IntPtr context,IntPtr instance){creationResult=result;}
-    public void Attach(){
+    public void Attach(string parent){
         if(disposed)throw new ObjectDisposedException("NativeDisplay");
         if(CreatedDevice)return;
         if(!Elevated())throw new InvalidOperationException("Native display requires an administrator session for the development driver.");
@@ -92,7 +92,7 @@ public sealed class NativeDisplay : IDisposable {
             if(!ConvertStringSecurityDescriptorToSecurityDescriptor("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;UD)",1,out security,IntPtr.Zero))throw new Win32Exception();
             CreateInfo info=new CreateInfo{Size=(uint)Marshal.SizeOf(typeof(CreateInfo)),Instance=inst,HardwareIds=ids,CompatibleIds=ids,Description=desc,Security=security,Capabilities=11};
             creationResult=int.MinValue;
-            int hr=SwDeviceCreate(HardwareId,@"HTREE\ROOT\0",ref info,0,IntPtr.Zero,callback,IntPtr.Zero,out device);
+            int hr=SwDeviceCreate(HardwareId,parent,ref info,0,IntPtr.Zero,callback,IntPtr.Zero,out device);
             if(hr<0){device=IntPtr.Zero;Marshal.ThrowExceptionForHR(hr);}
         }finally{if(security!=IntPtr.Zero)LocalFree(security);if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
     }
