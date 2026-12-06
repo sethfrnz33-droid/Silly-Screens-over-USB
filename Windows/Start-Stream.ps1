@@ -593,7 +593,7 @@ public static class BrickCapture {
     var pending=new Queue<Pending>();byte[] previous=null;int displayed=0;uint seq=0;long bytes=0;
     uint previousDisplayed=0;bool displayBaseline=false;var stats=Stopwatch.StartNew();usbWriteMs=0;sentFrames=0;crtParse=crtRender=-1;tcpBusy=queuePeak=crtHeap=s3Heap=s3MinHeap=-1;
     Help();
-    if(handheld!=null)Console.WriteLine("3DS DIAG: open SSID BrickCRT-R18 | AP 192.168.83.1:4778 | DHCP .100+ | start 3DS Silly Screens R56 app for Game mode / reduced resolutions");else Console.WriteLine("3DS mode OFF: use Start-CRT-and-3DS.cmd or Start-3DS-Only.cmd to enable it.");
+    if(handheld!=null)Console.WriteLine("3DS DIAG: open SSID BrickCRT-R18 | AP 192.168.83.1:4778 | DHCP .100+ | start 3DS Silly Screens R57 app for Game mode / reduced resolutions");else Console.WriteLine("3DS mode OFF: use Start-CRT-and-3DS.cmd or Start-3DS-Only.cmd to enable it.");
     try{
       while(true){
         if(mouseButtons!=0&&NowMs()-mouseAt>250)ReleaseMouse();
