@@ -9,6 +9,17 @@ try {
     if(!$nuget){throw 'NuGet.exe is required for the pinned SDK/WDK packages.'}
     & $nuget.Source restore packages.config -PackagesDirectory packages -NonInteractive
     if($LASTEXITCODE -ne 0){throw 'WDK package restore failed.'}
+    # NuGet WDK tools are not installed on the global PATH. Locate the
+    # actual restored x64 tools and SDK binaries before invoking MSBuild.
+    $stamp=Get-ChildItem -Path (Join-Path $driver 'packages') -Filter stampinf.exe -File -Recurse | Where-Object {$_.DirectoryName -match '[\\/]x64($|[\\/])'} | Select-Object -First 1
+    if(!$stamp){throw 'Restored WDK is missing x64 stampinf.exe.'}
+    $toolDirs=@($stamp.DirectoryName)
+    foreach($name in @('tracewpp.exe','infverif.exe','inf2cat.exe','signtool.exe','mc.exe','rc.exe')){
+        $tool=Get-ChildItem -Path (Join-Path $driver 'packages') -Filter $name -File -Recurse | Where-Object {$_.DirectoryName -match '[\\/]x64($|[\\/])'} | Select-Object -First 1
+        if($tool){$toolDirs+=$tool.DirectoryName}
+    }
+    $env:PATH=(($toolDirs | Select-Object -Unique) -join ';')+';'+$env:PATH
+    Write-Host "WDK tool path: $($stamp.DirectoryName)"
     & $msbuild.Source SillyScreensDisplay.vcxproj /m /p:Configuration=$Configuration /p:Platform=x64 /p:SignMode=Off
     if($LASTEXITCODE -ne 0){throw 'Native display driver build failed.'}
     $inf=Get-ChildItem -Path (Join-Path $driver "x64\$Configuration") -Recurse -Filter SillyScreensDisplay.inf -ErrorAction SilentlyContinue | Where-Object {Test-Path (Join-Path $_.Directory.FullName 'SillyScreensDisplay.dll')} | Select-Object -First 1
