@@ -1,0 +1,33 @@
+name: Native Windows display
+on:
+  push:
+    branches: [native-display-prototype]
+  workflow_dispatch:
+jobs:
+  gui:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile GUI and run native frame validation
+        shell: powershell
+        run: .\Windows\Build-SillyScreens.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SillyScreens-native-GUI
+          path: |
+            Windows/SillyScreens.exe
+            Windows/Start-Stream.ps1
+  driver:
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - uses: NuGet/setup-nuget@v2
+      - name: Compile unsigned IddCx package
+        shell: powershell
+        run: .\Windows\NativeDisplay\Build-Driver.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SillyScreens-unsigned-native-driver
+          path: Windows/NativeDisplay/Package/
+          if-no-files-found: error
