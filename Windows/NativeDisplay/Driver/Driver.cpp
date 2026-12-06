@@ -30,10 +30,18 @@ static constexpr DWORD IDD_SAMPLE_MONITOR_COUNT = 1; // If monitor count > ARRAY
 // Default modes reported for edid-less monitors. The first mode is set as preferred
 static const struct IndirectSampleMonitor::SampleMonitorMode s_SampleDefaultModes[] = 
 {
+#ifdef SILLY_BOTTOM_DISPLAY
+    { 640, 480, 60 },
+    { 320, 240, 60 },
+    { 800, 600, 60 },
+    { 960, 720, 60 },
+    { 1024, 768, 60 },
+#else
     { 800, 480, 60 },
     { 1280, 768, 60 },
     { 640, 480, 60 },
     { 1024, 768, 60 },
+#endif
 };
 
 // FOR SAMPLE PURPOSES ONLY, Static info about monitors that will be reported to OS
@@ -509,7 +517,11 @@ void IndirectDeviceContext::InitAdapter()
     AdapterCaps.EndPointDiagnostics.TransmissionType = IDDCX_TRANSMISSION_TYPE_WIRED_OTHER;
 
     // Declare your device strings for telemetry (required)
+#ifdef SILLY_BOTTOM_DISPLAY
+    AdapterCaps.EndPointDiagnostics.pEndPointFriendlyName = L"Silly Screens Bottom Display";
+#else
     AdapterCaps.EndPointDiagnostics.pEndPointFriendlyName = L"Silly Screens USB Display";
+#endif
     AdapterCaps.EndPointDiagnostics.pEndPointManufacturerName = L"Silly Screens";
     AdapterCaps.EndPointDiagnostics.pEndPointModelName = L"Silly Screens Handheld";
 
