@@ -16,7 +16,9 @@ using Microsoft.Win32.SafeHandles;
 // No external display utility, desktop duplication or GDI screen capture is involved.
 public sealed class NativeDisplay : IDisposable {
     const string HardwareId="SillyScreensDisplay";
-    static Guid InterfaceId=new Guid("484b3f56-56e4-4c36-a58e-3797d74d6bd5");
+    static readonly Guid TopInterfaceId=new Guid("484b3f56-56e4-4c36-a58e-3797d74d6bd5"),BottomInterfaceId=new Guid("484b3f57-56e4-4c36-a58e-3797d74d6bd5");
+    const string BottomHardwareId="SillyScreensBottomDisplay";
+    readonly bool bottomDisplay;
     const uint ReadFrame=0x00226000; // CTL_CODE(FILE_DEVICE_UNKNOWN,0x800,METHOD_BUFFERED,FILE_READ_ACCESS)
     const int Header=24, MaxBytes=1280*768*4;
     readonly object gate=new object();
@@ -27,7 +29,8 @@ public sealed class NativeDisplay : IDisposable {
     const int CallbackContextBytes=1028;
     bool disposed;readonly bool readerOnly;
     public NativeDisplay():this(false){}
-    public NativeDisplay(bool reader){readerOnly=reader;}
+    public NativeDisplay(bool reader):this(reader,false){}
+    public NativeDisplay(bool reader,bool bottom){readerOnly=reader;bottomDisplay=bottom;}
     public static bool ServiceRunning(){try{using(var service=new ServiceController("SillyScreensDisplayHost"))return service.Status==ServiceControllerStatus.Running;}catch(InvalidOperationException){return false;}catch(Win32Exception){return false;}}
     public bool CreatedDevice { get { return device!=IntPtr.Zero; } }
     public int CreationResult { get { lock(gate){if(callbackContext==IntPtr.Zero)return int.MinValue;int result=Marshal.ReadInt32(callbackContext);Thread.MemoryBarrier();return result;} } }
@@ -147,15 +150,16 @@ public sealed class NativeDisplay : IDisposable {
         if(readerOnly)throw new InvalidOperationException("Frame reader cannot enumerate a device.");
         if(CreatedDevice)return;
         if(!Elevated())throw new InvalidOperationException("Native display requires an administrator session for the development driver.");
+        string hardware=bottomDisplay?BottomHardwareId:HardwareId;
         IntPtr inst=IntPtr.Zero,ids=IntPtr.Zero,desc=IntPtr.Zero;
         try{
-            inst=Marshal.StringToHGlobalUni(HardwareId);ids=Marshal.StringToHGlobalUni(HardwareId+"\0\0");
-            desc=Marshal.StringToHGlobalUni("Silly Screens USB Display");
+            inst=Marshal.StringToHGlobalUni(hardware);ids=Marshal.StringToHGlobalUni(hardware+"\0\0");
+            desc=Marshal.StringToHGlobalUni(bottomDisplay?"Silly Screens Bottom Display":"Silly Screens USB Display");
             // Match Microsoft IddSampleApp: use the default PDO security descriptor.
             // The installed INF independently restricts the driver frame interface to BA/SY/UD.
             CreateInfo info=new CreateInfo{Size=(uint)Marshal.SizeOf(typeof(CreateInfo)),Instance=inst,HardwareIds=ids,CompatibleIds=ids,Description=desc,Security=IntPtr.Zero,Capabilities=11};
             LoadCallback();ResetCallback();
-            int hr=SwDeviceCreate(HardwareId,parent,ref info,0,IntPtr.Zero,callbackAddress,callbackContext,out device);
+            int hr=SwDeviceCreate(hardware,parent,ref info,0,IntPtr.Zero,callbackAddress,callbackContext,out device);
             EnumerationParent=parent;
             if(hr==unchecked((int)0x8007007E)||hr==unchecked((int)0x80070057)){
                 int parentResult=hr;
@@ -163,25 +167,27 @@ public sealed class NativeDisplay : IDisposable {
                 // gating and handle lifetime in the host even in this fallback.
                 device=IntPtr.Zero;ResetCallback();
                 EnumerationParent=@"HTREE\ROOT\0";
-                hr=SwDeviceCreate(HardwareId,EnumerationParent,ref info,0,IntPtr.Zero,callbackAddress,callbackContext,out device);
+                hr=SwDeviceCreate(hardware,EnumerationParent,ref info,0,IntPtr.Zero,callbackAddress,callbackContext,out device);
                 if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate (default PDO security, cbSize="+info.Size+") USB parent failed 0x"+parentResult.ToString("X8")+"; root parent failed 0x"+hr.ToString("X8"),hr);}
             }
             if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate("+parent+") failed: 0x"+hr.ToString("X8"),hr);}
         }catch{if(device!=IntPtr.Zero){SwDeviceClose(device);device=IntPtr.Zero;}ReleaseCallback();throw;}finally{if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
     }
-    public static string MonitorName(){
+    public static string MonitorName(){return MonitorName(false);}
+    public static string MonitorName(bool bottom){
         for(uint i=0;i<64;i++){
             DisplayDevice d=new DisplayDevice{Size=(uint)Marshal.SizeOf(typeof(DisplayDevice))};
             if(!EnumDisplayDevices(null,i,ref d,0))break;
             if((d.Flags&1)==0)continue;
-            if((d.Description??"").IndexOf("Silly Screens",StringComparison.OrdinalIgnoreCase)>=0||
-               (d.Id??"").IndexOf(HardwareId,StringComparison.OrdinalIgnoreCase)>=0)return d.Name;
+            bool isBottom=(d.Description??"").IndexOf("Silly Screens Bottom",StringComparison.OrdinalIgnoreCase)>=0||(d.Id??"").IndexOf(BottomHardwareId,StringComparison.OrdinalIgnoreCase)>=0;
+            bool isTop=(d.Description??"").IndexOf("Silly Screens",StringComparison.OrdinalIgnoreCase)>=0||(d.Id??"").IndexOf(HardwareId,StringComparison.OrdinalIgnoreCase)>=0;
+            if(bottom?isBottom:(isTop&&!isBottom))return d.Name;
         }
         return null;
     }
     bool OpenInterface(){
         if(file!=null&&!file.IsInvalid&&!file.IsClosed)return true;
-        Guid guid=InterfaceId;uint size;
+        Guid guid=bottomDisplay?BottomInterfaceId:TopInterfaceId;uint size;
         if(CM_Get_Device_Interface_List_SizeW(out size,ref guid,null,0)!=0||size<2||size>65536)return false;
         char[] names=new char[size];
         if(CM_Get_Device_Interface_ListW(ref guid,null,names,size,0)!=0)return false;
