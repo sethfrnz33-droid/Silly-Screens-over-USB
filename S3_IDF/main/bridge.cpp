@@ -221,6 +221,8 @@ void stream(){
   uint32_t report=millis(),last=report,bytes=0,started=0,lastYield=micros();
   size_t pending=0;
   chunks=ackCount=stalls=tcpUs=queuePeak=0;reverseUsed=0;socketError=0;fault="IDLE";streaming=true;forwardQueue.reset();forwardBlocked=false;mux.reset();mux.jpegBegin=dsEnabled?ds::begin:nullptr;mux.jpegPart=dsEnabled?dsPart:nullptr;
+  nativehid55::setAllowed(false);ds::padSink=nativehid55::submitPad;ds::keySink=nativehid55::submitKey;ds::releaseSink=nativehid55::release;
+  mux.inputEnable=dsEnabled?+[]()->bool{nativehid55::setAllowed(true);return true;}:nullptr;
   bool audioAvailable=dsEnabled&&sound54::start(),audioSent=false;
   mux.audioBegin=audioAvailable?sound54::begin:nullptr;mux.audioPart=audioAvailable?sound54::part:nullptr;
   uint32_t dsReport=millis()-500,netReport=millis()-500,memReport=millis()-500,creditSent=0;bool creditKnown=false,connectionSent=false;
@@ -273,7 +275,7 @@ void stream(){
       tcpUs=queuePeak=0;report=millis();bytes=0;}
   }
   if(strcmp(fault,"STOP")!=0){if(!usbOnline())fault="USB!";else if(overflow.load())fault="OVER";}
-  streaming=false;if(audioAvailable){sound54::stop();}crt.stop();if(dsEnabled)ds::stop();
+  nativehid55::setAllowed(false);streaming=false;if(audioAvailable){sound54::stop();}crt.stop();if(dsEnabled)ds::stop();
   Serial0.printf("R44 link ended: %s | batches %u | display ACKs %u | TCP waits %u | stations %d | RX queued %d | heap %u\n",fault,(unsigned)chunks,(unsigned)ackCount,(unsigned)stalls,stations(),Serial.available(),(unsigned)internalFree());
   Serial0.printf("R44 last socket errno %d\n",socketError);
   if(usbOnline()){uint8_t error[5]={uint8_t(!strcmp(fault,"STOP")?'S':'E')};memcpy(error+1,fault,4);writeCDC(error,5);}

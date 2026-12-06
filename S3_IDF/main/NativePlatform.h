@@ -35,6 +35,7 @@ struct UartLog {void println(const char*s){puts(s);} template<class...T> void pr
 static UartLog Serial0;
 static inline uint32_t internalFree(){return heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);}
 static inline uint32_t internalMin(){return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);}
+#include "NativeHid55.h"
 // Single producer / single consumer ring. The USB reader stops draining the
 // TinyUSB FIFO when full, preserving USB endpoint backpressure instead of dropping bytes.
 class UsbIngress {
@@ -50,7 +51,8 @@ class UsbIngress {
  public:
  size_t begin(size_t desired,std::atomic<uint32_t>&epoch){disconnect=&epoch;
   ring=(uint8_t*)heap_caps_malloc(desired,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!ring)return 0;cap=desired;
-  const tinyusb_config_t cfg={};esp_err_t e=tinyusb_driver_install(&cfg);if(e!=ESP_OK){Serial0.printf("USB init failed: %s\n",esp_err_to_name(e));free(ring);ring=nullptr;cap=0;return 0;}
+  tinyusb_config_t cfg={};nativehid55::configure(cfg);esp_err_t e=tinyusb_driver_install(&cfg);if(e!=ESP_OK){Serial0.printf("USB init failed: %s\n",esp_err_to_name(e));free(ring);ring=nullptr;cap=0;return 0;}
+  if(xTaskCreate(nativehid55::task,"usb-hid",3072,nullptr,2,nullptr)!=pdPASS){Serial0.println("USB HID task allocation failed");return 0;}
   if(xTaskCreatePinnedToCore(task,"usb-ingress",4096,this,5,nullptr,1)!=pdPASS){Serial0.println("USB ingress task allocation failed");return 0;}return cap;
  }
  explicit operator bool() const{return cap&&tud_cdc_n_connected(0);}

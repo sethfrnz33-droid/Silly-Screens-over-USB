@@ -18,7 +18,7 @@ public static class BrickCapture {
   public static bool ColorTest=false;
   public static bool Handheld=false,HandheldOnly=false;
   public static int HandheldFps=60,HandheldQuality=65,HandheldBudgetKbps=3000;
-  public static bool AllowHandheldMouse=false,HandheldAudio=false;
+  public static bool AllowHandheldMouse=false,HandheldAudio=false,HandheldHid=false;
   static volatile bool dsAudioOnline=false;
   public static int HandheldWidth=400; // 400/320/200; R54 client accepts reduced rasters
   static volatile bool dsConnected=false;
@@ -217,6 +217,7 @@ public static class BrickCapture {
       }
       if(Handheld||HandheldOnly)Console.WriteLine("3DS: {3}x{4} JPEG -> 400x240 LCD, target {0} FPS, adaptive quality up to {1}, budget {2} kbps, S3 port 4778",HandheldFps,HandheldQuality,HandheldBudgetKbps,HandheldWidth,HandheldWidth*3/5);
       if(!HandheldOnly)Console.WriteLine("Native USB -> S3 -> Wi-Fi -> CRT: PWM64, target {0} FPS, frame window {1}, R52 PSRAM queued forwarding + lossless block delta",CaptureFps,Window);
+      if(HandheldHid&&(Handheld||HandheldOnly)){WriteUSB(usb,System.Text.Encoding.ASCII.GetBytes("BI55"),"Enable 3DS HID for this session");Console.WriteLine("3DS USB gamepad/keyboard enabled for current session");}
       RunPipeline(usb,key,monitor,stretch);
       } finally { try {usb.DtrEnable=false;usb.RtsEnable=false;Thread.Sleep(300);} catch(IOException){} catch(InvalidOperationException){} }
     }

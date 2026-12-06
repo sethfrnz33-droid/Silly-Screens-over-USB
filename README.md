@@ -14,6 +14,10 @@ Stream a Windows desktop over USB to an ESP32-S3, then wirelessly to a Nintendo 
 
 Real hardware playback of *The Suite Life of Zack & Cody* on the 3DS: **18 FPS average, reported by the project owner**. The silent looping preview plays directly in this README; the linked MP4 retains the recording audio if present. The clip is a short demonstration of the working streaming setup, not a standardized benchmark. The application targets up to 60 FPS; actual displayed FPS depends on the hardware, image content and shared transport. The demo is a web-compressed copy of the owner-supplied recording.
 
+## R55 handheld controller update
+
+See [R55 controller setup](docs/R55-CONTROLS.md) for the native USB HID gamepad, touchscreen right stick and touch keyboard. R55 requires matching S3 firmware and CIA. The CRT receiver remains unchanged.
+
 ## R54 gaming update
 
 See [R54 latency and resolution guide](docs/R54-LATENCY.md) for the new gaming mode, lower handheld render resolutions, and Windows display-mode controls. R54 is a development update; flash the S3 and install matching CIA before selecting GAME or a reduced resolution. The R53 baseline installation procedure below still applies, substituting R54 for the current handheld title.

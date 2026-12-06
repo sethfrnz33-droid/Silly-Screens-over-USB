@@ -24,6 +24,7 @@ struct Mux {
  Phase phase=Prefix;size_t used=0,left=0;unsigned blocks=0;const mode33::Mode* mode=&mode33::modes[0];uint8_t field[SIZE];
  uint8_t out[4096+16];size_t pending=0;bool stopped=false;
  bool (*jpegBegin)(uint32_t,uint32_t)=nullptr; bool (*jpegPart)(const uint8_t*,size_t,bool)=nullptr;
+ bool (*inputEnable)()=nullptr;
  bool (*audioBegin)(uint32_t,uint32_t)=nullptr;bool (*audioPart)(const uint8_t*,size_t,bool)=nullptr;
  void reset(){phase=Prefix;used=left=pending=0;blocks=0;stopped=false;}
  template<class Forward> bool flush(Forward& forward){if(!pending)return true;if(!forward(out,pending))return false;pending=0;return true;}
@@ -34,7 +35,7 @@ struct Mux {
    if(phase==JpegPayload){size_t k=n<left?n:left;if(!jpegPart(p,k,k==left))return false;p+=k;n-=k;left-=k;if(!left){phase=Prefix;used=0;}continue;}
    if(phase==Payload||phase==Tail){size_t k=n<left?n:left;if(!append(p,k,forward))return false;p+=k;n-=k;left-=k;if(!left){if(phase==Tail){phase=Prefix;used=0;}else if(++blocks==mode->h/8){phase=Tail;left=4;}else{phase=Tag;used=0;}}continue;}
    size_t need=phase==Prefix?4:phase==Header?16:(phase==JpegHeader||phase==AudioHeader)?12:phase==Tag?2:SIZE;size_t k=need-used;if(k>n)k=n;memcpy(field+used,p,k);used+=k;p+=k;n-=k;if(used!=need)continue;
-   if(phase==Prefix){if(!memcmp(field,"BC29",4))phase=Header;else if(!memcmp(field,"BC32",4))phase=Config;else if(!memcmp(field,"BD45",4)&&jpegBegin&&jpegPart)phase=JpegHeader;else if(!memcmp(field,"BA54",4)&&audioBegin&&audioPart)phase=AudioHeader;else if(!memcmp(field,"BC43",4)){if(n||!flush(forward))return false;stopped=true;return true;}else return false;continue;}
+   if(phase==Prefix){if(!memcmp(field,"BC29",4))phase=Header;else if(!memcmp(field,"BC32",4))phase=Config;else if(!memcmp(field,"BD45",4)&&jpegBegin&&jpegPart)phase=JpegHeader;else if(!memcmp(field,"BA54",4)&&audioBegin&&audioPart)phase=AudioHeader;else if(!memcmp(field,"BI55",4)&&inputEnable){if(!flush(forward)||!inputEnable())return false;used=0;continue;}else if(!memcmp(field,"BC43",4)){if(n||!flush(forward))return false;stopped=true;return true;}else return false;continue;}
    if(phase==AudioHeader){left=get(field+8);if(left!=audio54::BYTES||!flush(forward)||!audioBegin(get(field+4),left))return false;phase=AudioPayload;used=0;continue;}
    if(phase==JpegHeader){left=get(field+8);if(!left||left>handheld::MAX_JPEG||!flush(forward)||!jpegBegin(get(field+4),left))return false;phase=JpegPayload;used=0;continue;}
    if(phase==Header){if(!(mode=mode33::find(get(field+12))))return false;if(!append(field,16,forward))return false;blocks=0;phase=Tag;used=0;continue;}

@@ -15,12 +15,17 @@
 #include <arpa/inet.h>
 #include "video.h"
 #include "audio.h"
+#include "input55.h"
 #include "connect_state.h"
 #define SOC_SIZE (1024*1024)
 #define SERVER "192.168.83.1"
 #define PORT 4778
 static uint8_t jpeg[MAX_JPEG];
 static bool gaming=true,mouseEnabled=false;
+static unsigned screenMode=SS_MENU,extraButtons=0;static uint8_t keyboardModifiers=0,keyUsage=0;
+static int rightX=0,rightY=0;static bool rightTouch=false,uiDirty=true,keysArmed=false;
+static uint32_t physicalHeld=0;static int circleX=0,circleY=0;
+static uint8_t inputPacket[10];static unsigned inputOffset=0,inputLength=0,inputPhase=0;static uint64_t inputAt=0;
 static uint8_t mousePacket[4];static unsigned mouseOffset=0;static uint64_t mouseAt=0;static bool mousePending=false,mouseRelease=false;
 static uint8_t header[12];static int fd=-1;
 static struct sockaddr_in serverAddr;
@@ -32,7 +37,7 @@ static uint8_t resultAck[6];static unsigned ackOffset=0;static uint64_t requestA
 static uint64_t last=0,retry=0;static unsigned frames=0,bad=0,reconnects=0;static size_t bytes=0;static char status[64]="Waiting for S3";
 static uint64_t now(void){return osGetTime();}
 static bool again(void){return errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR;}
-static void disconnect(const char *why){snprintf(lastFailure,sizeof(lastFailure),"%s",why);if(fd>=0){close(fd);fd=-1;}state=OFFLINE;used=expected=0;ackOffset=0;mousePending=false;mouseOffset=0;mouseRelease=false;retry=now()+750;snprintf(status,sizeof(status),"%s",why);}
+static void disconnect(const char *why){snprintf(lastFailure,sizeof(lastFailure),"%s",why);if(fd>=0){close(fd);fd=-1;}state=OFFLINE;used=expected=0;ackOffset=0;mousePending=false;mouseOffset=0;mouseRelease=false;inputOffset=inputLength=0;inputPhase=0;retry=now()+750;snprintf(status,sizeof(status),"%s",why);}
 static void failSocket(const char *why,int error){lastError=error;disconnect(why);}
 static void start(void){
  fd=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);if(fd<0){failSocket("socket() failed",errno);return;}
@@ -55,6 +60,13 @@ static bool sendMouse(void){
  if(n==0||!again())failSocket("Mouse send failed",n<0?errno:0);
  return false;
 }
+static bool sendInput(void){
+ if(!inputLength)return true;
+ int n=send(fd,inputPacket+inputOffset,inputLength-inputOffset,0);
+ if(n>0){inputOffset+=(unsigned)n;if(inputOffset==inputLength){inputOffset=inputLength=0;return true;}return false;}
+ if(n==0||!again())failSocket("Input send failed",n<0?errno:0);
+ return false;
+}
 static void tick(void){
  if(state==OFFLINE){if(now()>=retry)start();return;}
  if(now()-last>6000){const char *why=state==CONNECTING?"TCP connect timeout":state==HEADER?"No JPEG header received":state==PAYLOAD?"JPEG payload timeout":"Request/ACK timeout";failSocket(why,ETIMEDOUT);return;}
@@ -66,6 +78,7 @@ static void tick(void){
   state=REQUEST;last=now();reconnects++;strcpy(status,"Connected; requesting frame");
  }
  if(mousePending&&!sendMouse())return;
+ if(inputLength&&!sendInput())return;
  if(state==RESULT_ACK){
   // Game mode allows one outstanding frame; Video mode allows three.
   int n=send(fd,resultAck+ackOffset,sizeof(resultAck)-ackOffset,0);
@@ -74,6 +87,7 @@ static void tick(void){
  }
  if(state==REQUEST){uint8_t cmd=gaming?'L':'P';int n=send(fd,&cmd,1,0);if(n==1){requested++;state=HEADER;used=0;last=requestAt=now();strcpy(status,"Waiting for streamed JPEG");}else{if(n==0||(n<0&&!again()))failSocket("send stream start failed",n<0?errno:0);return;}}
  if((mouseEnabled||mouseRelease)&&now()-mouseAt>=16){circlePosition c;hidCircleRead(&c);uint32_t keys=hidKeysHeld();mousePacket[0]='M';mousePacket[1]=(uint8_t)(int8_t)(mouseEnabled?mouseAxis(c.dx):0);mousePacket[2]=(uint8_t)(int8_t)(mouseEnabled?mouseAxis(-c.dy):0);mousePacket[3]=mouseEnabled?((keys&KEY_L?1:0)|(keys&KEY_R?2:0)):0;mousePending=true;mouseOffset=0;mouseAt=now();mouseRelease=false;if(!sendMouse())return;}
+ if(keysArmed&&now()-inputAt>=8){inputAt=now();inputPacket[0]=inputPhase?'U':'V';if(inputPhase){memset(inputPacket+1,0,8);if(screenMode==SS_KEYS){inputPacket[1]=keyboardModifiers;inputPacket[3]=keyUsage;}inputLength=9;}else{ss_pad(inputPacket+1,screenMode==SS_GAMEPAD?physicalHeld:0,screenMode==SS_GAMEPAD?circleX:0,screenMode==SS_GAMEPAD?circleY:0,screenMode==SS_GAMEPAD?rightX:0,screenMode==SS_GAMEPAD?rightY:0,screenMode==SS_GAMEPAD?extraButtons:0);inputLength=10;}inputOffset=0;inputPhase^=1;if(!sendInput())return;}
  // Bounded by a single complete frame, no waiting in the UI/render loop.
  for(unsigned reads=0;reads<64;reads++){
   uint8_t *dest=state==HEADER?header:jpeg;size_t length=state==HEADER?sizeof(header):expected;
@@ -90,24 +104,73 @@ static void tick(void){
   used=0;ackOffset=0;state=RESULT_ACK;last=now();return;
  }
 }
+static void setMode(unsigned mode){
+ if(screenMode==mode)return;screenMode=mode;extraButtons=0;keyUsage=keyboardModifiers=0;rightX=rightY=0;rightTouch=false;mouseEnabled=mode==SS_MOUSE;mouseRelease=!mouseEnabled;keysArmed=true;uiDirty=true;
+}
+static void bottom(bool paused,double fps,double mbps){
+ consoleClear();
+ printf("\x1b[1;1H MENU      PAD       KEYS      MOUSE");
+ printf("\x1b[3;1H%s | %.1f FPS | %s",screenMode==SS_GAMEPAD?"GAMEPAD":screenMode==SS_KEYS?"KEYBOARD":screenMode==SS_MOUSE?"MOUSE":"SILLY SCREENS R55",fps,gaming?"GAME":"VIDEO");
+ if(screenMode==SS_GAMEPAD){
+  printf("\x1b[6;1H LT  [%c]                         RT [%c]",extraButtons&1?'X':' ',extraButtons&2?'X':' ');
+  printf("\x1b[9;12H+---------------+");
+  for(int i=10;i<=22;i++)printf("\x1b[%d;12H|               |",i);
+  printf("\x1b[23;12H+---------------+");
+  printf("\x1b[%d;%dH+",16+rightY*6/127,20+rightX*6/127);
+  printf("\x1b[17;1H L3 [%c]                          R3 [%c]",extraButtons&4?'X':' ',extraButtons&8?'X':' ');
+  printf("\x1b[25;1H Circle Pad = left | Touch = right");
+ }else if(screenMode==SS_KEYS){
+  const char*rows[]={" 1   2   3   4   5   6   7   8   9   0"," Q   W   E   R   T   Y   U   I   O   P"," A   S   D   F   G   H   J   K   L  BS"," Z   X   C   V   B   N   M   ,   .   /","SHF CTL ALT    SPACE    ENT TAB ESC WIN"};
+  for(int i=0;i<5;i++)printf("\x1b[%d;1H%s",7+i*4,rows[i]);
+  printf("\x1b[26;1HModifiers: %s%s%s%s",keyboardModifiers&2?"SHIFT ":"",keyboardModifiers&1?"CTRL ":"",keyboardModifiers&4?"ALT ":"",keyboardModifiers&8?"WIN ":"");
+ }else if(screenMode==SS_MOUSE){
+  printf("\x1b[8;1H Circle Pad moves the Windows mouse");
+  printf("\x1b[10;1H L = left click | R = right click");
+  printf("\x1b[13;1H Touch MENU for streaming controls.");
+ }else{
+  struct in_addr ip;ip.s_addr=(uint32_t)gethostid();printf("\x1b[5;1HWi-Fi %u/3 | %s",(unsigned)osGetWifiStrength(),inet_ntoa(ip));
+  printf("\x1b[7;1H%s\nLast: %s\nErr %d | Seq %lu\n%.2f Mbps | bad %u\nAudio %s | drops %u",status,lastFailure,lastError,(unsigned long)seq,mbps,bad,audio_running()?"ON":"OFF",audio_drops());
+  printf("\x1b[16;1H GAME/VIDEO      RECONNECT");
+  printf("\x1b[20;1H AUDIO           %s",paused?"RESUME":"PAUSE");
+  printf("\x1b[24;1H EXIT");
+ }
+ printf("\x1b[29;1H Touch tabs to switch modes");
+ gfxFlushBuffers();
+}
 int main(void){
  gfxInitDefault();osSetSpeedupEnable(true);gfxSet3D(false);gfxSetDoubleBuffering(GFX_TOP,true);consoleInit(GFX_BOTTOM,NULL);gfxSetDoubleBuffering(GFX_BOTTOM,false);
  memset(gfxGetFramebuffer(GFX_TOP,GFX_LEFT,NULL,NULL),0,VIDEO_BYTES);gfxFlushBuffers();gfxScreenSwapBuffers(GFX_TOP,false);gspWaitForVBlank();memset(gfxGetFramebuffer(GFX_TOP,GFX_LEFT,NULL,NULL),0,VIDEO_BYTES);gfxFlushBuffers();gfxScreenSwapBuffers(GFX_TOP,false);gspWaitForVBlank();
  uint32_t *soc=memalign(0x1000,SOC_SIZE);Result r=soc?socInit(soc,SOC_SIZE):(Result)-1;
  if(R_FAILED(r)){printf("SOC initialization failed: %08lX\nSTART to exit\n",(unsigned long)r);while(aptMainLoop()){hidScanInput();if(hidKeysDown()&KEY_START)break;gspWaitForVBlank();}free(soc);gfxExit();return 1;}
- uint64_t report=now()-1000;bool paused=false;
- while(aptMainLoop()){
-  hidScanInput();uint32_t keys=hidKeysDown();if(keys&KEY_START)break;
-  if(keys&KEY_SELECT){if(audio_running())audio_stop();else if(!audio_start())strcpy(status,"Audio DSP unavailable (dspfirm.cdc)");}
-  if(keys&KEY_Y){mouseEnabled=!mouseEnabled;if(!mouseEnabled)mouseRelease=true;}
-  if(keys&KEY_X){gaming=!gaming;paused=false;disconnect("Mode changed; reconnecting");retry=0;}
-  if(keys&KEY_A){paused=false;disconnect("Reconnecting");retry=0;}
-  if(keys&KEY_B){paused=!paused;if(paused){audio_stop();disconnect("Paused");}else{retry=0;strcpy(status,"Resuming");}}
-  if(!paused)tick();
-  uint64_t t=now();if(t-report>=1000){double sec=(t-report)/1000.0;consoleClear();struct in_addr ip;ip.s_addr=(uint32_t)gethostid();const char *local=inet_ntoa(ip);printf("SILLY SCREENS R54 / %s 400x240\nWi-Fi bars %u/3 | IP %s\nServer %s:%d\n%s\nLast: %s\nerrno %d | start %d | check %d\nPoll 0x%X | checks %u\nConnections %u | stream starts %u\nHeaders %u | complete JPEG %u\nPayload %u/%u bytes\nFrame %lu | decode errors %u\nDisplay %.1f FPS | %.2f Mbps\n\nA reconnect | B pause | X mode\nY mouse %s | L/R click | START exit\n",gaming?"GAME":"VIDEO",(unsigned)osGetWifiStrength(),local?local:"unknown",SERVER,PORT,status,lastFailure,lastError,initialConnectError,confirmError,(unsigned)connectEvents,confirmAttempts,reconnects,requested,headers,complete,(unsigned)used,(unsigned)expected,(unsigned long)seq,bad,frames/sec,bytes*8.0/sec/1000000.0,mouseEnabled?"ON":"OFF");printf("Avg ms: net %.1f (head %.1f/body %.1f)\nDecode %.1f | display %.1f\n",netMs/(double)(timed?timed:1),headerMs/(double)(timed?timed:1),bodyMs/(double)(timed?timed:1),decodeMs/(double)(timed?timed:1),displayMs/(double)(timed?timed:1));frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;printf("SELECT audio %s | packets %u | drops %u\n",audio_running()?"ON":"OFF",audio_packets(),audio_drops());report=t;gfxFlushBuffers();}
-  // Poll networking independently of the 60 Hz display refresh.
+ uint64_t report=now(),drawAt=0;bool paused=false,quit=false;double fps=0,mbps=0;
+ while(aptMainLoop()&&!quit){
+  hidScanInput();uint32_t down=hidKeysDown(),up=hidKeysUp();physicalHeld=hidKeysHeld();circlePosition circle;hidCircleRead(&circle);circleX=circle.dx;circleY=circle.dy;touchPosition touch;hidTouchRead(&touch);
+  if(down&KEY_TOUCH){
+   if(touch.py<24){setMode(touch.px/80);}
+   else if(screenMode==SS_MENU){
+    if(touch.py>=112&&touch.py<144){if(touch.px<160){gaming=!gaming;paused=false;disconnect("Stream mode changed");retry=0;}else{paused=false;disconnect("Reconnecting");retry=0;}}
+    else if(touch.py>=144&&touch.py<176){if(touch.px<160){if(audio_running())audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}else{paused=!paused;if(paused){audio_stop();disconnect("Paused");}else retry=0;}}
+    else if(touch.py>=176&&touch.py<208&&touch.px<160)quit=true;
+    uiDirty=true;
+   }else if(screenMode==SS_GAMEPAD){
+    if(touch.px>=88&&touch.px<224&&touch.py>=64&&touch.py<192)rightTouch=true;
+    else if(touch.px<80&&touch.py>=32&&touch.py<80)extraButtons^=1;
+    else if(touch.px>=240&&touch.py>=32&&touch.py<80)extraButtons^=2;
+    else if(touch.px<80&&touch.py>=104&&touch.py<160)extraButtons^=4;
+    else if(touch.px>=240&&touch.py>=104&&touch.py<160)extraButtons^=8;
+    uiDirty=true;
+   }else if(screenMode==SS_KEYS){
+    uint8_t k=ss_touch_key(touch.px,touch.py);if(k>=0xe0&&k<=0xe7)keyboardModifiers^=(uint8_t)(1u<<(k-0xe0));else keyUsage=k;uiDirty=true;
+   }
+  }
+  if(screenMode==SS_GAMEPAD&&rightTouch&&(physicalHeld&KEY_TOUCH)){rightX=ss_clamp(((int)touch.px-156)*127/64,-127,127);rightY=ss_clamp(((int)touch.py-128)*127/64,-127,127);}
+  if(up&KEY_TOUCH){rightTouch=false;rightX=rightY=0;keyUsage=0;uiDirty=true;}
+  // Physical buttons are exclusively game inputs while the PAD tab is active.
+  if(screenMode==SS_MENU){if(down&KEY_START)quit=true;if(down&KEY_A){paused=false;disconnect("Reconnecting");retry=0;}if(down&KEY_B){paused=!paused;if(paused){audio_stop();disconnect("Paused");}else retry=0;}if(down&KEY_X){gaming=!gaming;paused=false;disconnect("Stream mode changed");retry=0;}if(down&KEY_SELECT){if(audio_running())audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}}
+  if(!paused&&!quit)tick();
+  uint64_t time=now();if(time-report>=1000){double sec=(time-report)/1000.0;fps=frames/sec;mbps=bytes*8.0/sec/1000000.0;frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;report=time;uiDirty=true;}
+  if(uiDirty||((screenMode==SS_GAMEPAD)&&time-drawAt>=100)){bottom(paused,fps,mbps);drawAt=time;uiDirty=false;}
   svcSleepThread(500000LL);
  }
- audio_stop();if(fd>=0)close(fd);
- socExit();free(soc);gfxExit();return 0;
+ audio_stop();if(fd>=0)close(fd);socExit();free(soc);gfxExit();return 0;
 }

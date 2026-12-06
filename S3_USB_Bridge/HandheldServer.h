@@ -1,6 +1,7 @@
 #pragma once
 #include "HandheldProtocol.h"
 #include "VideoMemory.h"
+#include "Input55.h"
 #ifndef BRICK_HOST_TEST
 #include <freertos/semphr.h>
 #include <lwip/inet.h>
@@ -19,6 +20,7 @@ static uint32_t inputSeq=0;
 static std::atomic<uint32_t> clientTiming{0},sendTiming{0};
 // Latest state, bounded relative movement; bit 31 means a report is available.
 static std::atomic<uint32_t> mouseReport{0};
+static void (*padSink)(const uint8_t*)=nullptr;static void (*keySink)(const uint8_t*)=nullptr;static void (*releaseSink)()=nullptr;
 static void mouseInput(const uint8_t*p){if((p[2]&~3u)!=0)return;mouseReport.store(0x80000000u|uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16));}
 static uint32_t takeMouse(){return mouseReport.exchange(0);}
 // Absolute, lifetime upload credit: one on connection; replenish on acquire with three buffers, on release with two.
@@ -68,7 +70,7 @@ static void serve(void*){
    setsockopt(client,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof(yes));peerIP.store(ntohl(peer.sin_addr.s_addr));
    failure.store(NONE);lastErr.store(0);clientTiming.store(0);sendTiming.store(0);
    xSemaphoreTake(lock,portMAX_DELAY);lowLatency=false;mailbox.clear();connected.store(true);credit.fetch_add(1);xSemaphoreGive(lock);stage.store(CONNECTED);uint32_t last=millis();bool request=false,awaitResult=false,push=false;unsigned outstanding=0;
-   uint8_t timing[4],mouse[3];unsigned timingUsed=0,mouseUsed=0;bool timingPending=false,mousePending=false,mouseSeen=false;
+   uint8_t input[9];unsigned inputUsed=0,inputNeed=0;char inputKind=0;uint8_t timing[4],mouse[3];unsigned timingUsed=0,mouseUsed=0;bool timingPending=false,mousePending=false,mouseSeen=false;
    unsigned pushWindow=3; // P: throughput; L: one outstanding display result
    while(enabled.load()&&generation.load()==listenerEpoch){
     if(millis()-last>=10000){recordFailure(IDLE_TIMEOUT,0);break;}
@@ -77,6 +79,7 @@ static void serve(void*){
     // legacy F/G/B request mode remains supported for existing clients.
     if(push||!request){uint8_t commands[32];int n=recv(client,commands,sizeof(commands),MSG_DONTWAIT);
      if(n>0){last=millis();progress=true;bool valid=true;for(int i=0;i<n;i++){uint8_t cmd=commands[i];
+      if(inputNeed){input[inputUsed++]=cmd;if(inputUsed==inputNeed){if(inputKind=='V'&&input55::validPad(input)&&padSink)padSink(input);if(inputKind=='U'&&input55::validKey(input)&&keySink)keySink(input);inputUsed=inputNeed=0;}continue;}
       if(mousePending){mouse[mouseUsed++]=cmd;if(mouseUsed==3){mouseInput(mouse);mouseSeen=true;mousePending=false;mouseUsed=0;}continue;}
       if(timingPending){timing[timingUsed++]=cmd;if(timingUsed==4){clientTiming.store(handheld::read32(timing));timingPending=false;timingUsed=0;}continue;}
       if((cmd=='P'||cmd=='L')&&!push&&!request&&!awaitResult){
@@ -88,6 +91,7 @@ static void serve(void*){
        xSemaphoreGive(lock);
        requests.fetch_add(1);stage.store(WAIT_FRAME);
       }
+      else if(push&&(cmd=='V'||cmd=='U')){inputKind=cmd;inputNeed=cmd=='V'?input55::PAD_BYTES:input55::KEY_BYTES;inputUsed=0;}
       else if(push&&cmd=='M'){mousePending=true;mouseUsed=0;}
       else if(push&&cmd=='T'){timingPending=true;timingUsed=0;}
       else if(push&&(cmd=='G'||cmd=='B')&&outstanding){--outstanding;if(cmd=='G')decoded.fetch_add(1);else bad.fetch_add(1);}
@@ -105,6 +109,7 @@ static void serve(void*){
      else{fd_set readable;FD_ZERO(&readable);FD_SET(client,&readable);timeval wait={0,20000};select(client+1,&readable,nullptr,nullptr,&wait);}
     }
    }
+   if(releaseSink){releaseSink();}
    if(mouseSeen){mouseReport.store(0x80000000u);}
    connected.store(false);close(client);xSemaphoreTake(lock,portMAX_DELAY);if(generation.load()==listenerEpoch)mailbox.clear();xSemaphoreGive(lock);stage.store(LISTENING);
   }
