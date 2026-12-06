@@ -16,7 +16,7 @@ int decode_video(const uint8_t *jpeg,size_t size,uint8_t *output){
  jpeg_create_decompress(&d->c);jpeg_mem_src(&d->c,jpeg,(unsigned long)size);
  if(jpeg_read_header(&d->c,TRUE)!=JPEG_HEADER_OK){jpeg_destroy_decompress(&d->c);free(d);return 0;}
  unsigned iw=d->c.image_width,ih=d->c.image_height;
- const int rotated=(iw==240&&ih==400)||(iw==192&&ih==320)||(iw==120&&ih==200);
+ const int rotated=(iw==240&&ih==400)||(iw==192&&ih==320)||(iw==168&&ih==280)||(iw==144&&ih==240)||(iw==120&&ih==200);
  if(!rotated&&(iw!=VIDEO_W||ih!=VIDEO_H)){jpeg_destroy_decompress(&d->c);free(d);return 0;}
 #ifdef JCS_EXTENSIONS
  d->c.out_color_space=rotated?JCS_EXT_BGR:JCS_RGB;
@@ -28,14 +28,14 @@ int decode_video(const uint8_t *jpeg,size_t size,uint8_t *output){
  if(d->c.output_width!=iw||d->c.output_height!=ih||d->c.output_components!=3){jpeg_destroy_decompress(&d->c);free(d);return 0;}
  uint8_t row[VIDEO_W*3],expanded[VIDEO_H*3];JSAMPROW rows[1]={row};
  if(rotated){
-  unsigned column=0;
+  unsigned column=0;unsigned sourceX[VIDEO_H];for(unsigned x=0;x<VIDEO_H;x++)sourceX[x]=x*iw/VIDEO_H*3;
   while(d->c.output_scanline<ih){
    unsigned y=d->c.output_scanline;
 #ifdef JCS_EXTENSIONS
    if(iw==VIDEO_H&&ih==VIDEO_W){JSAMPROW direct=output+(size_t)y*VIDEO_H*3;if(jpeg_read_scanlines(&d->c,&direct,1)!=1)fail((j_common_ptr)&d->c);continue;}
 #endif
    if(jpeg_read_scanlines(&d->c,rows,1)!=1)fail((j_common_ptr)&d->c);
-   for(unsigned x=0;x<VIDEO_H;x++){unsigned p=x*iw/VIDEO_H*3;
+   for(unsigned x=0;x<VIDEO_H;x++){unsigned p=sourceX[x];
 #ifdef JCS_EXTENSIONS
     expanded[x*3]=row[p];expanded[x*3+1]=row[p+1];expanded[x*3+2]=row[p+2];
 #else
