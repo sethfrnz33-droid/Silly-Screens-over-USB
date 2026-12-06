@@ -8,7 +8,7 @@ TARGET := BrickCRT-3DS
 BUILD := build
 SOURCES := source
 APP_TITLE := Silly Screens R58
-APP_DESCRIPTION := Full-colour wireless desktop viewer
+APP_DESCRIPTION := USB 3DS streaming deck, gamepad and drawing tablet
 APP_AUTHOR := BrickCRT
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS := -g -Wall -O2 -mword-relocations -ffunction-sections -std=gnu11 $(ARCH) $(INCLUDE) -D__3DS__
