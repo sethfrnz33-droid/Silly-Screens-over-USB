@@ -1,0 +1,111 @@
+R46 test results
+Actual native test executions in Linux (no target hardware):
+PASS 1000 fragmented raw/LZ frames, CRC, reconnect, 64 colours
+PASS 600 mixed-resolution frames and 1458 quantizer round trips
+PASS 600 fragmented delta/mode frames and reconnect keyframes
+PASS bridge mock: USB benchmark, framing, settings, bounded transport,
+     socket failures, recovery, R41/R42/R44 compatibility, dual/3DS-only mode
+PASS 256 fragmentation patterns for CRT/JPEG/config multiplexing
+PASS native libjpeg RGB24 decode, BGR byte order, rotation, invalid JPEG rejection
+PASS real POSIX TCP loopback using actual HandheldServer.h with RTOS adapters:
+     listen, client connect, peer IP, F requests, fragmented producer,
+     JPEG delivery, G success/B failure responses, 55-byte telemetry,
+     remote close diagnostic.
+
+Run from the project folder:
+for t in test_stream test_modes test_delta test_bridge test_handheld; do
+  g++ -std=c++17 -O2 -Itests/mock tests/$t.cpp -o /tmp/$t && /tmp/$t || exit 1
+done
+cc -std=c11 -O2 tests/test_jpeg.c BrickCRT-3DS/source/video.c -ljpeg -o /tmp/test_jpeg && /tmp/test_jpeg
+g++ -std=c++17 -O2 -pthread -Itests/posix_mock tests/test_handheld_live.cpp -o /tmp/test_handheld_live && /tmp/test_handheld_live
+
+Target Arduino, devkitARM, CIA packaging and Windows C# compilation not run
+(the required toolchains are unavailable here). Physical Wi-Fi connectivity,
+3DS rendering and original no-video cause remain unverified.
+
+R47 additional native tests (executed):
+PASS all R46 native regressions (2200 frames, 1458 settings round trips,
+256 mixed stream fragmentation cases, bridge and recovery, real JPEG and
+POSIX handheld server loopback).
+PASS targeted local DNS A/AAAA/ANY, case-insensitive names, transaction IDs,
+NXDOMAIN for unrelated domains, truncated queries, and HTTP probe matching.
+Network services task and actual DHCP options require target Arduino build and
+hardware verification; not simulated as proof of actual 3DS connectivity.
+R46 CIA and CRT receiver sources unchanged. Windows compilation not run.
+
+R48 actual native tests:
+PASS all R47 native regressions, including 2200 frames, 1458 quantizer
+settings, 256 multiplex splits, bridge mocks, DNS/HTTP and JPEG decode.
+PASS new socket confirmation unit test (pending, EISCONN, success, refusal,
+hangup, invalid socket, poll errors; avoids SO_ERROR entirely).
+PASS real POSIX loopback with the new nonblocking connection confirmation
+and unchanged S3 server, F/G/B protocol, JPEG delivery and diagnostics.
+
+cc -std=c11 -Wall -Wextra -Werror tests/test_connect_state.c -o /tmp/test_connect_state && /tmp/test_connect_state
+Native tests do not reproduce the actual 3DS SOC implementation. devkitARM
+and physical hardware unavailable; CIA build and root-cause confirmation
+remain unverified. ESP32 firmware is unchanged from R47.
+
+R49 actual native test results:
+PASS all prior native regression suites (2200 frames, 1458 quantizer cases,
+256 mixed fragmentation cases, bridge mocks, DNS/HTTP, JPEG and TCP connect).
+PASS real loopback server with 64 additional 5.6–24 KiB payloads, byte-exact
+combined header/payload transmission, alternating split/coalesced GF commands.
+Target Arduino, devkitARM/CIA and Windows C# builds not available here.
+The 3DS polling/scanout timings and USB stall root cause require physical testing.
+
+R50 actual native test results:
+PASS all previous suites (2,200 fragmented frames, 1,458 quantizer cases,
+256 multiplex patterns, USB integrity, bridge, JPEG, DNS and TCP connect).
+PASS actual bridge with blocked CRT TCP for 1.5 seconds: JPEG USB ACK
+precedes CRT ACK and CRT stream bytes are identical; full stall and reconnect.
+PASS 50,000 randomized ring operations (capacity, wrap, ordering, reset).
+PASS 992 latest JPEG replacements during active send, no overwrite of active
+frame; latest frame retained after release, clear preserves active buffer.
+PASS real POSIX loopback 66 JPEG payloads and 67 cumulative upload credits.
+PASS undefined-behavior sanitizer for ring and triple-buffer tests.
+Native mock does not reproduce ESP32 Wi-Fi/USB drivers or physical PSRAM.
+Arduino toolchain, Windows compiler and actual devices unavailable; no claim
+of target compile or measured FPS, confirmed root cause or proven stall fix.
+Run additional test: g++ -std=c++17 -O2 tests/test_forward_queue.cpp -o /tmp/test_forward_queue && /tmp/test_forward_queue
+
+R51 actual native tests (executed):
+PASS all previous native suites: 2200 frames, 1458 quantizer cases,
+256 multiplex patterns, bridge and USB integrity, DNS, JPEG decode,
+3DS connect confirmation, 50000 queue operations, 992 mailbox replacements.
+PASS actual bridge delayed ingress >7 seconds while connected, then JPEG
+upload ACK and graceful stop (R50 DSID would have terminated this test).
+PASS incomplete USB envelope still fails with bounded PART timeout.
+PASS 66 payloads each in actual TCP loopback server with triple PSRAM mock
+and forced no-PSRAM double-buffer mode. Artificial EAGAIN holds a send for
+50 ms: no early fallback credit; triple mode grants credit during send.
+No target Arduino, devkitARM or Windows C# compiler available. Actual PSRAM
+initialization, physical display FPS, USB lockup root cause and target build
+remain unverified. 60 FPS is a capture target, not measured performance.
+
+R52 actual native executions:
+PASS all prior native suites: 2200 CRT frames, 1458 quantizer round trips,
+256 mixed fragmentation cases, USB integrity, bridge/recovery, local DNS/HTTP,
+50000 ring operations, 992 mailbox replacements, TCP connect confirmation.
+PASS libjpeg decoding both normal 400x240 and rotated 240x400 BGR framebuffer
+layouts, colour/corner checks and malformed input rejection.
+PASS actual POSIX server in PSRAM and forced internal RAM mode: original
+66-frame F/G/B exchange plus continuous P mode with three frames before any
+render ACK, fourth withheld until ACK, split timing record and B/G results.
+No Arduino, devkitARM or Windows C# toolchains available here. Hardware FPS,
+PSRAM registration, Windows capture rotation and stall resolution unverified.
+
+R52 Windows hotfix: static check confirms each P/Invoke declaration is unique.
+Retained RunBridge Quick Edit disable/restore and timer handling. Windows
+C# compiler unavailable; actual Windows build not verified. No firmware changes.
+
+R53 migration candidate — native host regressions rerun:
+PASS 2200 CRT frames; 1458 quantizer round trips; Arduino baseline bridge
+mock; 256 mixed fragmentation patterns; 50000 queue operations; 992 mailbox
+replacements; local DNS/HTTP; libjpeg native/rotated layouts; connection
+state; actual POSIX TCP loopback with and without PSRAM, including the
+three-frame push window and fragmented timing ACKs. These tests exercise
+shared protocol code and the Arduino baseline bridge, not the ESP-IDF
+USB/network hardware adapters. No ESP-IDF toolchain, devkitARM or Windows
+compiler available in this environment; R53 target build and hardware
+performance remain unverified.

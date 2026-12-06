@@ -1,0 +1,8 @@
+#include "../S3_USB_Bridge/LocalNetProtocol.h"
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include <string>
+static std::vector<uint8_t> query(const char*name,int type){std::vector<uint8_t> p(12,0);p[0]=0x12;p[1]=0x34;p[2]=1;p[5]=1;std::string s(name);while(!s.empty()){auto dot=s.find('.');auto label=s.substr(0,dot);p.push_back(label.size());p.insert(p.end(),label.begin(),label.end());if(dot==std::string::npos)break;s.erase(0,dot+1);}p.insert(p.end(),{0,0,(uint8_t)type,0,1});return p;}
+int main(){for(auto host:{"conntest.nintendowifi.net","CoNnTeSt.NiNtEnDoWiFi.NeT","brickcrt.lan","example.com"})for(int type:{1,28,255}){auto q=query(host,type);uint8_t p[512]={};memcpy(p,q.data(),q.size());size_t n=localnet::dnsReply(p,q.size(),sizeof(p));bool known=!localnet::equal(host,"example.com"),answer=known&&type!=28;assert(n==q.size()+(answer?16:0));assert(p[0]==0x12&&p[1]==0x34&&p[3]==(known?0:3)&&p[7]==(answer?1:0));if(answer)assert(p[n-4]==192&&p[n-3]==168&&p[n-2]==83&&p[n-1]==1);for(size_t cut=0;cut<q.size();cut++){memcpy(p,q.data(),q.size());assert(!localnet::dnsReply(p,cut,sizeof(p)));}}
+assert(localnet::probeRequest("GET / HTTP/1.1\r\nHost: conntest.nintendowifi.net\r\n\r\n"));assert(localnet::probeRequest("GET http://conntest.nintendowifi.net/ HTTP/1.1\r\nhost: conntest.nintendowifi.net:80\r\n\r\n"));assert(!localnet::probeRequest("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"));assert(!localnet::probeRequest("POST / HTTP/1.1\r\nHost: conntest.nintendowifi.net\r\n\r\n"));puts("PASS local DNS A/AAAA/ANY, case-insensitive names, unrelated NXDOMAIN, truncation, HTTP probe matching");}

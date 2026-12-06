@@ -1,0 +1,11 @@
+**/build/
+**/managed_components/
+**/sdkconfig
+**/sdkconfig.old
+*.elf
+*.3dsx
+*.cia
+*.smdh
+*.map
+*.o
+*.d

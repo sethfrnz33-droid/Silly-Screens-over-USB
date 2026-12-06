@@ -1,15 +1,23 @@
-# Silly Screens over USB
+# Silly Screens over USB — R53 ESP-IDF migration candidate
 
-BrickCRT: Windows desktop capture over native USB to an ESP32-S3 Wi-Fi access point, with an iMac CRT receiver and a Nintendo 3DS full-colour viewer.
+Native ESP-IDF 5.3.1 ESP32-S3 N16R8 bridge (16 MiB QSPI flash, 8 MiB octal PSRAM, 80 MHz PSRAM). The previous Arduino sketch remains in `S3_USB_Bridge` as a baseline and shared protocol source. The CRT receiver and wire formats are unchanged. The native project uses native TinyUSB CDC, a 256 KiB PSRAM ingress ring with endpoint backpressure, a 256 KiB CRT forwarding queue, native Wi-Fi/esp-netif, NVS, lwIP and the original three-slot JPEG mailbox. UART logs are separate from the binary CDC stream. Firmware startup stops if N16R8 PSRAM is not detected rather than silently falling back. **Candidate: ESP-IDF target compilation and physical testing are not yet verified.**
 
-## R52 checkpoint (2026-12-05)
+## Build S3
 
-- Windows streamer and CRT receiver currently use the BrickCRT R52 protocol, compatible with CRT R41/R42/R44.
-- 3DS: 400 × 240 full-colour output; R52 transmits rotated 240 × 400 JPEGs for native framebuffer decoding and supports a continuous TCP window. The corresponding R52 client is required.
-- Open local AP `BrickCRT-R18`, gateway and DNS `192.168.83.1`, CRT static IP `192.168.83.2`, DHCP pool `.100`–`.120`, CRT TCP 4777, 3DS TCP 4778.
-- Hardware report: ESP32-S3 N16R8 (16 MB flash, 8 MB octal PSRAM, pending confirmation of exact module marking). R52 reported QSPI configured, PSRAM 0/0 KiB. Native ESP-IDF migration is the next development step.
-- Current hardware log: legacy requests, zero displays, 152 JPEG decode failures. Verify correct CIA version before judging the new continuous-stream implementation. 60 FPS is a target, not a measured result.
+Open an ESP-IDF 5.3.1 terminal in `S3_IDF`:
 
-## Repository status
+```sh
+idf.py set-target esp32s3
+idf.py build
+idf.py -p YOUR_BOOTLOADER_COM_PORT flash
+```
 
-This initial commit records the development checkpoint; it does not yet contain the full source tree or a verified ESP-IDF build. Do not treat it as a firmware release.
+Use the actual bootloader COM port (the application USB port can change). No erase-flash step is required. A native UART monitor can show boot logs; the native USB port is for the Windows streaming application, not the console. Confirm 8 MiB physical PSRAM and approximately 8 MiB registered PSRAM at startup. The `PSRAM` diagnostic in the streamer reports allocator capacity, not the full raw chip size.
+
+## 3DS
+
+Build with devkitPro MSYS2 from `BrickCRT-3DS`: `make clean && make`. Install the new CIA named **Silly Screens R53** (distinct title ID). The bottom screen must say `SILLY SCREENS R53 / PUSH`; R49 uses legacy requests and cannot decode the rotated JPEGs. Run the Windows launcher `Windows/Start-3DS-Only.cmd`. Check actual FPS, stream-start count, TCP, receive, decode and render timings. 60 FPS is a target, not a measured result.
+
+## Repository
+
+Remote: https://github.com/sethfrnz33-droid/Silly-Screens-over-USB. To upload this complete tree, run `Publish-to-GitHub.cmd` once from the extracted folder with Git for Windows installed and signed in. It clones the existing repository, overlays this source tree, commits, and pushes without force. The GitHub checkpoint README already exists; this full tree supersedes it.
