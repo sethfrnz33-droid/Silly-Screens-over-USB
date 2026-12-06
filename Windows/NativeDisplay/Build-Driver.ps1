@@ -22,10 +22,10 @@ try {
     Write-Host "WDK tool path: $($stamp.DirectoryName)"
     & $msbuild.Source SillyScreensDisplay.vcxproj /m /p:Configuration=$Configuration /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:SignMode=Off
     if($LASTEXITCODE -ne 0){throw 'Native display driver build failed.'}
-    $inf=Get-ChildItem -Path (Join-Path $driver "x64\$Configuration") -Recurse -Filter SillyScreensDisplay.inf -ErrorAction SilentlyContinue | Where-Object {Test-Path (Join-Path $_.Directory.FullName 'SillyScreensDisplay.dll')} | Select-Object -First 1
-    if(!$inf){throw 'Driver INF/DLL package not produced.'}
+    $inf=Get-ChildItem -Path (Join-Path $driver "x64\$Configuration") -Recurse -Filter SillyScreensDisplay.inf -ErrorAction SilentlyContinue | Where-Object {(Test-Path (Join-Path $_.Directory.FullName 'SillyScreensDisplay.dll')) -and (Test-Path (Join-Path $_.Directory.FullName 'SillyScreensDisplay.cat'))} | Select-Object -First 1
+    if(!$inf){throw 'Complete driver INF/DLL/CAT package not produced.'}
     $out=Join-Path $PSScriptRoot 'Package'
     New-Item -ItemType Directory -Path $out -Force | Out-Null
-    Copy-Item (Join-Path $inf.Directory.FullName '*') $out -Force
+    foreach($name in @('SillyScreensDisplay.inf','SillyScreensDisplay.dll','SillyScreensDisplay.cat')){Copy-Item -LiteralPath (Join-Path $inf.Directory.FullName $name) -Destination $out -Force}
     Write-Host "Driver package: $out (unsigned development output; sign before installing)"
 } finally {Pop-Location}
