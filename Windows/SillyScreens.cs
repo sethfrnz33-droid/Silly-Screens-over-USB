@@ -132,7 +132,7 @@ public sealed class MainWindow : Form {
         StyleButton(displayModes,"Resolution...",112);displayModes.Click+=delegate { ChangeSourceResolution(); };config.Controls.Add(displayModes);
         layout.Controls.Add(config,0,1);
         var settings = Row(); settings.WrapContents=true;
-        ConfigureCombo(dsResolution,110,false);dsResolution.Items.AddRange(new object[]{"400 x 240","320 x 192","200 x 120"});dsResolution.SelectedIndex=ClampInt(Read("dsResolution","2"),0,2,2);
+        ConfigureCombo(dsResolution,110,false);dsResolution.Items.AddRange(new object[]{"400 x 240","320 x 192","200 x 120","240 x 144","280 x 168"});dsResolution.SelectedIndex=ClampInt(Read("dsResolution","2"),0,4,2);
         Number(crtFps,1,120,ClampInt(Read("crt","31"),1,120,31),70);
         Number(dsFps,1,60,ClampInt(Read("ds","60"),1,60,60),70);
         Number(quality,15,95,ClampInt(Read("quality","45"),15,95,45),70);
@@ -142,6 +142,7 @@ public sealed class MainWindow : Form {
         stretch.Text="Stretch";stretch.Checked=Read("stretch","0")=="1";stretch.AutoSize=true;stretch.Margin=new Padding(0,26,8,0);
         settings.Controls.Add(cursor);settings.Controls.Add(stretch);remoteMouse.Text="3DS mouse";remoteMouse.AutoSize=true;remoteMouse.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteMouse);remoteAudio.Text="3DS audio";remoteAudio.AutoSize=true;remoteAudio.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteAudio);remoteHid.Text="3DS gamepad / keyboard";remoteHid.AutoSize=true;remoteHid.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteHid);
         Button gamingPreset=new Button();StyleButton(gamingPreset,"Low latency",110);gamingPreset.Click+=delegate { dsResolution.SelectedIndex=2;dsFps.Value=60;quality.Value=40;budget.Value=1200; };settings.Controls.Add(gamingPreset);locked.Add(gamingPreset);
+        Button sharpPreset=new Button();StyleButton(sharpPreset,"Sharp gaming",110);sharpPreset.Click+=delegate { dsResolution.SelectedIndex=3;dsFps.Value=60;quality.Value=60;budget.Value=1800; };settings.Controls.Add(sharpPreset);locked.Add(sharpPreset);
         nativeMode.Text="Native USB display";nativeMode.AutoSize=true;nativeMode.Margin=new Padding(0,26,8,0);nativeMode.Checked=Read("nativeDisplay",(NativeDisplay.Elevated()||NativeDisplay.ServiceRunning())?"1":"0")=="1";settings.Controls.Add(nativeMode);locked.Add(nativeMode);
         nativeMode.CheckedChanged+=delegate{if(!refreshing)RefreshDevices();};
         port.SelectedIndexChanged+=delegate{if(!refreshing)SyncNative();};
@@ -244,7 +245,7 @@ public sealed class MainWindow : Form {
         NativeDisplay direct=null;
         if(nativeMode.Checked){if(!NativeDisplay.Elevated()){status.Text="Run as administrator for development driver";return;}SyncNative();string name=NativeDisplay.MonitorName();if(native==null||String.IsNullOrEmpty(name)||monitorNames[monitor.SelectedIndex]!=name){status.Text="Native monitor not ready";GuiConsole.WriteLine("Native mode requires the installed IddCx driver, administrator rights and a connected Silly Screens USB device. No legacy capture fallback.");return;}direct=native;}
         string selectedNativeMonitor=direct==null?"":monitorNames[monitor.SelectedIndex];
-        int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,renderWidth=dsResolution.SelectedIndex==2?200:dsResolution.SelectedIndex==1?320:400,cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked,mouse=remoteMouse.Checked,audio=remoteAudio.Checked,hid=remoteHid.Checked;
+        int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,renderWidth=new[]{400,320,200,240,280}[dsResolution.SelectedIndex],cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked,mouse=remoteMouse.Checked,audio=remoteAudio.Checked,hid=remoteHid.Checked;
         if(hid&&MessageBox.Show(this,"Allow the connected 3DS to control the PC gamepad and keyboard? The local Wi-Fi is open; enable only in a trusted environment.","Enable 3DS input",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         if(mouse&&MessageBox.Show(this,"The S3 Wi-Fi is open. Enable PC mouse control only in a trusted environment; a connected client can move/click your mouse. Continue?","Enable remote mouse",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         SavePrefs();GuiConsole.Reset();crtRate.Text="CRT: -- FPS";dsRate.Text="3DS: -- FPS";link.Text="Connection: opening USB";memory.Text="S3 memory: --";timing.Text="Timing: --";path.Text="Frames: --";geometry.Text="View: waiting for settings";status.Text="Starting";
