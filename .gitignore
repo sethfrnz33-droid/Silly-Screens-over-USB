@@ -10,3 +10,11 @@
 *.o
 *.d
 /Windows/SillyScreens.exe
+
+# Locally generated Windows packages and binaries; retain through ordinary git stash -u.
+/Windows/NativeDisplay/Package*/
+/Windows/NativeDisplay/BottomDriver-build/
+/Windows/NativeDisplay/Driver/packages/
+/Windows/NativeDisplay/Driver/x64/
+/Windows/NativeDisplay/SillyScreensDisplayHost.exe
+/Windows/NativeDisplay/SillyScreensNativeCallback.dll
