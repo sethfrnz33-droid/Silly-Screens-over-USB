@@ -1,0 +1,39 @@
+name: Target firmware builds
+on:
+  push:
+    paths:
+      - 'S3_IDF/**'
+      - 'S3_USB_Bridge/**'
+      - 'BrickCRT-3DS/**'
+      - '.github/workflows/target-builds.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  esp32s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: ESP-IDF 5.3.1 native build
+        run: docker run --rm -v "$PWD:/project" -w /project/S3_IDF espressif/idf:v5.3.1 idf.py build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: S3-IDF-build
+          path: |
+            S3_IDF/build/*.bin
+            S3_IDF/build/bootloader/bootloader.bin
+            S3_IDF/build/partition_table/partition-table.bin
+            S3_IDF/build/flasher_args.json
+  handheld:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: devkitARM 3DSX build
+        run: docker run --rm -v "$PWD:/project" -w /project/BrickCRT-3DS devkitpro/devkitarm:latest make 3dsx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SillyScreens-3DSX
+          path: BrickCRT-3DS/BrickCRT-3DS.3dsx
+          if-no-files-found: error
