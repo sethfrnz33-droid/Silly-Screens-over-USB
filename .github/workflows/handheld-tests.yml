@@ -16,6 +16,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libjpeg-dev
       - run: g++ -std=c++17 -O2 tests/test_input55.cpp -o /tmp/test_input55 && /tmp/test_input55
+      - name: R55 HID task lifecycle and sanitizer regression
+        run: |
+          mkdir -p /tmp/hid55-mock/class/hid
+          touch /tmp/hid55-mock/esp_mac.h /tmp/hid55-mock/class/hid/hid_device.h
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I/tmp/hid55-mock -IS3_USB_Bridge tests/test_native_hid55.cpp -o /tmp/test_native_hid55
+          /tmp/test_native_hid55
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_input55.cpp -o /tmp/test_input55_san
+          /tmp/test_input55_san
       - run: g++ -std=c++17 -O2 tests/test_audio54.cpp -o /tmp/test_audio54 && /tmp/test_audio54
       - run: cc -std=c11 -O2 tests/test_jpeg.c BrickCRT-3DS/source/video.c -ljpeg -o /tmp/test_jpeg && /tmp/test_jpeg
       - run: g++ -std=c++17 -O2 -pthread -Itests/posix_mock tests/test_handheld_live.cpp -o /tmp/test_handheld_live && /tmp/test_handheld_live
