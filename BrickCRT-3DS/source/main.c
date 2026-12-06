@@ -26,6 +26,7 @@ static unsigned screenMode=SS_MENU,extraButtons=0;static uint8_t keyboardModifie
 static int rightX=0,rightY=0;static bool rightTouch=false,uiDirty=true,keysArmed=false;
 static uint32_t physicalHeld=0;static double avgNet=0,avgDecode=0,avgDisplay=0;static int circleX=0,circleY=0;
 static uint8_t inputPacket[10];static unsigned inputOffset=0,inputLength=0,inputPhase=0;static uint64_t inputAt=0;
+static bool trackTouch=false;static int trackX=0,trackY=0,trackDX=0,trackDY=0;
 static uint8_t mousePacket[4];static unsigned mouseOffset=0;static uint64_t mouseAt=0;static bool mousePending=false,mouseRelease=false;
 static uint8_t header[12];static int fd=-1;
 static struct sockaddr_in serverAddr;
@@ -37,7 +38,7 @@ static uint8_t resultAck[6];static unsigned ackOffset=0;static uint64_t requestA
 static uint64_t last=0,retry=0;static unsigned frames=0,bad=0,reconnects=0;static size_t bytes=0;static char status[64]="Waiting for S3";
 static uint64_t now(void){return osGetTime();}
 static bool again(void){return errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR;}
-static void disconnect(const char *why){snprintf(lastFailure,sizeof(lastFailure),"%s",why);if(fd>=0){close(fd);fd=-1;}state=OFFLINE;used=expected=0;ackOffset=0;mousePending=false;mouseOffset=0;mouseRelease=false;inputOffset=inputLength=0;inputPhase=0;retry=now()+750;snprintf(status,sizeof(status),"%s",why);}
+static void disconnect(const char *why){snprintf(lastFailure,sizeof(lastFailure),"%s",why);if(fd>=0){close(fd);fd=-1;}state=OFFLINE;trackTouch=false;trackDX=trackDY=0;used=expected=0;ackOffset=0;mousePending=false;mouseOffset=0;mouseRelease=false;inputOffset=inputLength=0;inputPhase=0;retry=now()+750;snprintf(status,sizeof(status),"%s",why);}
 static void failSocket(const char *why,int error){lastError=error;disconnect(why);}
 static void start(void){
  fd=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);if(fd<0){failSocket("socket() failed",errno);return;}
@@ -51,7 +52,7 @@ static void start(void){
  else if(result==TCP_PENDING){state=CONNECTING;strcpy(status,"Connecting to S3");}
  else failSocket("connect() failed",initialConnectError);
 }
-static int mouseAxis(int value){int mag=abs(value);if(mag<18)return 0;int speed=(mag-18)*(mag-18)/950+1;if(speed>24)speed=24;return value<0?-speed:speed;}
+static int mouseAxis(int value,unsigned elapsed){int mag=abs(value);if(mag<14)return 0;int speed=(mag-14)*(mag-14)/330+1;if(speed>65)speed=65;speed=ss_clamp(speed*(int)elapsed/16,1,127);return value<0?-speed:speed;}
 // Never interleave partial input and render-result records on the TCP byte stream.
 static bool sendMouse(void){
  if(!mousePending)return true;
@@ -86,7 +87,12 @@ static void tick(void){
   else{if(n==0||(n<0&&!again()))failSocket("send result/request failed",n<0?errno:0);return;}
  }
  if(state==REQUEST){uint8_t cmd=gaming?'L':'P';int n=send(fd,&cmd,1,0);if(n==1){requested++;state=HEADER;used=0;last=requestAt=now();strcpy(status,"Waiting for streamed JPEG");}else{if(n==0||(n<0&&!again()))failSocket("send stream start failed",n<0?errno:0);return;}}
- if((mouseEnabled||mouseRelease)&&now()-mouseAt>=16){circlePosition c;hidCircleRead(&c);uint32_t keys=hidKeysHeld();mousePacket[0]='M';mousePacket[1]=(uint8_t)(int8_t)(mouseEnabled?mouseAxis(c.dx):0);mousePacket[2]=(uint8_t)(int8_t)(mouseEnabled?mouseAxis(-c.dy):0);mousePacket[3]=mouseEnabled?((keys&KEY_L?1:0)|(keys&KEY_R?2:0)):0;mousePending=true;mouseOffset=0;mouseAt=now();mouseRelease=false;if(!sendMouse())return;}
+ if((mouseEnabled||mouseRelease)&&now()-mouseAt>=8){
+  uint64_t t=now();unsigned elapsed=(unsigned)(t-mouseAt>64?64:t-mouseAt);int dx=mouseEnabled?mouseAxis(circleX,elapsed):0,dy=mouseEnabled?mouseAxis(-circleY,elapsed):0;
+  int tx=ss_clamp(trackDX,-127-dx,127-dx),ty=ss_clamp(trackDY,-127-dy,127-dy);trackDX-=tx;trackDY-=ty;
+  mousePacket[0]='M';mousePacket[1]=(uint8_t)(int8_t)(mouseEnabled?dx+tx:0);mousePacket[2]=(uint8_t)(int8_t)(mouseEnabled?dy+ty:0);mousePacket[3]=mouseEnabled?((physicalHeld&KEY_L?1:0)|(physicalHeld&KEY_R?2:0)):0;
+  mousePending=true;mouseOffset=0;mouseAt=t;mouseRelease=false;if(!sendMouse())return;
+ }
  if(keysArmed&&now()-inputAt>=8){inputAt=now();inputPacket[0]=inputPhase?'U':'V';if(inputPhase){memset(inputPacket+1,0,8);if(screenMode==SS_KEYS){inputPacket[1]=keyboardModifiers;inputPacket[3]=keyUsage;}inputLength=9;}else{ss_pad(inputPacket+1,screenMode==SS_GAMEPAD?physicalHeld:0,screenMode==SS_GAMEPAD?circleX:0,screenMode==SS_GAMEPAD?circleY:0,screenMode==SS_GAMEPAD?rightX:0,screenMode==SS_GAMEPAD?rightY:0,screenMode==SS_GAMEPAD?extraButtons:0);inputLength=10;}inputOffset=0;inputPhase^=1;if(!sendInput())return;}
  // Bounded by a single complete frame, no waiting in the UI/render loop.
  for(unsigned reads=0;reads<64;reads++){
@@ -105,12 +111,12 @@ static void tick(void){
  }
 }
 static void setMode(unsigned mode){
- if(screenMode==mode)return;screenMode=mode;extraButtons=0;keyUsage=keyboardModifiers=0;rightX=rightY=0;rightTouch=false;mouseEnabled=mode==SS_MOUSE;mouseRelease=!mouseEnabled;keysArmed=true;uiDirty=true;
+ if(screenMode==mode)return;screenMode=mode;extraButtons=0;keyUsage=keyboardModifiers=0;rightX=rightY=0;rightTouch=false;trackTouch=false;trackDX=trackDY=0;mouseEnabled=mode==SS_MOUSE;mouseAt=now();mouseRelease=!mouseEnabled;keysArmed=true;uiDirty=true;
 }
 static void bottom(bool paused,double fps,double mbps){
  consoleClear();
  printf("\x1b[1;1H MENU      PAD       KEYS      MOUSE");
- printf("\x1b[3;1H%s | %.1f FPS | %s",screenMode==SS_GAMEPAD?"GAMEPAD":screenMode==SS_KEYS?"KEYBOARD":screenMode==SS_MOUSE?"MOUSE":"SILLY SCREENS R55",fps,gaming?"GAME":"VIDEO");
+ printf("\x1b[3;1H%s | %.1f FPS | %s",screenMode==SS_GAMEPAD?"GAMEPAD":screenMode==SS_KEYS?"KEYBOARD":screenMode==SS_MOUSE?"MOUSE":"SILLY SCREENS R56",fps,gaming?"GAME":"VIDEO");
  if(screenMode==SS_GAMEPAD){
   printf("\x1b[6;1H LT  [%c]                         RT [%c]",extraButtons&1?'X':' ',extraButtons&2?'X':' ');
   printf("\x1b[9;12H+---------------+");
@@ -124,12 +130,12 @@ static void bottom(bool paused,double fps,double mbps){
   for(int i=0;i<5;i++)printf("\x1b[%d;1H%s",7+i*4,rows[i]);
   printf("\x1b[26;1HModifiers: %s%s%s%s",keyboardModifiers&2?"SHIFT ":"",keyboardModifiers&1?"CTRL ":"",keyboardModifiers&4?"ALT ":"",keyboardModifiers&8?"WIN ":"");
  }else if(screenMode==SS_MOUSE){
-  printf("\x1b[8;1H Circle Pad moves the Windows mouse");
+  printf("\x1b[8;1H Circle Pad or drag touchscreen");
   printf("\x1b[10;1H L = left click | R = right click");
-  printf("\x1b[13;1H Touch MENU for streaming controls.");
+  printf("\x1b[13;1H Touch area below tabs = trackpad");
  }else{
   struct in_addr ip;ip.s_addr=(uint32_t)gethostid();printf("\x1b[5;1HWi-Fi %u/3 | %s",(unsigned)osGetWifiStrength(),inet_ntoa(ip));
-  printf("\x1b[7;1H%s\nLast: %s\nErr %d | Seq %lu\n%.2f Mbps | bad %u\nAudio %s | drops %u",status,lastFailure,lastError,(unsigned long)seq,mbps,bad,audio_running()?"ON":"OFF",audio_drops());
+  printf("\x1b[7;1H%s\nLast: %s\nErr %d | Seq %lu\n%.2f Mbps | bad %u\nAudio %s | packets %u | drops %u",status,lastFailure,lastError,(unsigned long)seq,mbps,bad,audio_running()?"ON":"OFF",audio_packets(),audio_drops());
   printf("\x1b[13;1H Net %.1f Decode %.1f Render %.1f ms",avgNet,avgDecode,avgDisplay);
   printf("\x1b[16;1H GAME/VIDEO      RECONNECT");
   printf("\x1b[20;1H AUDIO           %s",paused?"RESUME":"PAUSE");
@@ -143,6 +149,7 @@ int main(void){
  memset(gfxGetFramebuffer(GFX_TOP,GFX_LEFT,NULL,NULL),0,VIDEO_BYTES);gfxFlushBuffers();gfxScreenSwapBuffers(GFX_TOP,false);gspWaitForVBlank();memset(gfxGetFramebuffer(GFX_TOP,GFX_LEFT,NULL,NULL),0,VIDEO_BYTES);gfxFlushBuffers();gfxScreenSwapBuffers(GFX_TOP,false);gspWaitForVBlank();
  uint32_t *soc=memalign(0x1000,SOC_SIZE);Result r=soc?socInit(soc,SOC_SIZE):(Result)-1;
  if(R_FAILED(r)){printf("SOC initialization failed: %08lX\nSTART to exit\n",(unsigned long)r);while(aptMainLoop()){hidScanInput();if(hidKeysDown()&KEY_START)break;gspWaitForVBlank();}free(soc);gfxExit();return 1;}
+ if(!audio_start())strcpy(status,"DSP unavailable: check DSP firmware");
  uint64_t report=now(),drawAt=0;bool paused=false,quit=false;double fps=0,mbps=0;
  while(aptMainLoop()&&!quit){
   hidScanInput();uint32_t down=hidKeysDown(),up=hidKeysUp();physicalHeld=hidKeysHeld();circlePosition circle;hidCircleRead(&circle);circleX=circle.dx;circleY=circle.dy;touchPosition touch;hidTouchRead(&touch);
@@ -160,12 +167,15 @@ int main(void){
     else if(touch.px<80&&touch.py>=104&&touch.py<160)extraButtons^=4;
     else if(touch.px>=240&&touch.py>=104&&touch.py<160)extraButtons^=8;
     uiDirty=true;
+   }else if(screenMode==SS_MOUSE){
+    trackTouch=true;trackX=touch.px;trackY=touch.py;
    }else if(screenMode==SS_KEYS){
     uint8_t k=ss_touch_key(touch.px,touch.py);if(k>=0xe0&&k<=0xe7)keyboardModifiers^=(uint8_t)(1u<<(k-0xe0));else keyUsage=k;uiDirty=true;
    }
   }
   if(screenMode==SS_GAMEPAD&&rightTouch&&(physicalHeld&KEY_TOUCH)){rightX=ss_clamp(((int)touch.px-156)*127/64,-127,127);rightY=ss_clamp(((int)touch.py-128)*127/64,-127,127);}
-  if(up&KEY_TOUCH){rightTouch=false;rightX=rightY=0;keyUsage=0;uiDirty=true;}
+  if(screenMode==SS_MOUSE&&trackTouch&&(physicalHeld&KEY_TOUCH)){trackDX=ss_clamp(trackDX+((int)touch.px-trackX)*3,-512,512);trackDY=ss_clamp(trackDY+((int)touch.py-trackY)*3,-512,512);trackX=touch.px;trackY=touch.py;}
+  if(up&KEY_TOUCH){trackTouch=false;rightTouch=false;rightX=rightY=0;keyUsage=0;uiDirty=true;}
   // Physical buttons are exclusively game inputs while the PAD tab is active.
   if(screenMode==SS_MENU){if(down&KEY_START)quit=true;if(down&KEY_A){paused=false;disconnect("Reconnecting");retry=0;}if(down&KEY_B){paused=!paused;if(paused){audio_stop();disconnect("Paused");}else retry=0;}if(down&KEY_X){gaming=!gaming;paused=false;disconnect("Stream mode changed");retry=0;}if(down&KEY_SELECT){if(audio_running())audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}}
   if(!paused&&!quit)tick();
