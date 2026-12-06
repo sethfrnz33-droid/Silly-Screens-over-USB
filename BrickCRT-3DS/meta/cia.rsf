@@ -1,11 +1,11 @@
 BasicInfo:
-  Title: Silly Screens R55
+  Title: Silly Screens R56
   CompanyCode: "00"
   ProductCode: CTR-P-BCRT
   ContentType: Application
   Logo: Homebrew
 TitleInfo:
-  UniqueId: 0xFBC55
+  UniqueId: 0xFBC56
   Category: Application
 Option:
   UseOnSD: true
