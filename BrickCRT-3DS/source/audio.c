@@ -16,6 +16,7 @@
 enum {RATE=24000,FRAMES=480,BYTES=1920,PORT=4779,SLOTS=3};
 static atomic_bool running=false;
 static atomic_uint packets=0,drops=0;
+static atomic_bool connected=false;static atomic_uint initError=0;
 static Thread worker;
 static uint8_t *samples;
 static ndspWaveBuf wave[SLOTS];
@@ -48,7 +49,8 @@ static void run(void*unused){
    if(fcntl(fd,F_SETFL,O_NONBLOCK)==0){
     int rc=connect(fd,(struct sockaddr*)&a,sizeof(a));TcpResult state=classify_connect(rc,rc<0?errno:0);int err=0;short ev=0;uint64_t start=osGetTime();
     while(state==TCP_PENDING&&atomic_load(&running)&&osGetTime()-start<2000){state=confirm_connect(fd,(struct sockaddr*)&a,sizeof(a),&err,&ev);if(state==TCP_PENDING)svcSleepThread(2000000LL);}
-    if(state==TCP_READY){while(atomic_load(&running)&&readPacket(fd,p)){play(p);if(!ack(fd))break;}}
+    if(state==TCP_READY){atomic_store(&connected,true);while(atomic_load(&running)&&readPacket(fd,p)){play(p);if(!ack(fd))break;}}
+    atomic_store(&connected,false);
    }
    close(fd);clearAudio();
   }
@@ -57,13 +59,16 @@ static void run(void*unused){
 }
 bool audio_start(void){
  if(worker)return true;
- if(R_FAILED(ndspInit()))return false;
- samples=linearAlloc(SLOTS*BYTES);if(!samples){ndspExit();return false;}
+ Result result=ndspInit();atomic_store(&initError,(unsigned)result);if(R_FAILED(result))return false;
+ samples=linearAlloc(SLOTS*BYTES);if(!samples){atomic_store(&initError,0xffffffffu);ndspExit();return false;}
  ndspSetOutputMode(NDSP_OUTPUT_STEREO);ndspChnReset(0);ndspChnSetInterp(0,NDSP_INTERP_LINEAR);ndspChnSetRate(0,RATE);ndspChnSetFormat(0,NDSP_FORMAT_STEREO_PCM16);
  float mix[12]={1.0f,1.0f};ndspChnSetMix(0,mix);clearAudio();atomic_store(&packets,0);atomic_store(&drops,0);atomic_store(&running,true);
- worker=threadCreate(run,NULL,16384,0x2f,0,false);if(!worker){atomic_store(&running,false);ndspExit();linearFree(samples);samples=NULL;return false;}return true;
+ worker=threadCreate(run,NULL,16384,0x2f,0,false);if(!worker){atomic_store(&initError,0xfffffffeu);atomic_store(&running,false);ndspExit();linearFree(samples);samples=NULL;return false;}return true;
 }
-void audio_stop(void){if(!worker)return;atomic_store(&running,false);threadJoin(worker,U64_MAX);threadFree(worker);worker=NULL;ndspExit();linearFree(samples);samples=NULL;}
+void audio_stop(void){if(!worker)return;atomic_store(&running,false);threadJoin(worker,U64_MAX);threadFree(worker);worker=NULL;atomic_store(&connected,false);ndspExit();linearFree(samples);samples=NULL;}
 bool audio_running(void){return atomic_load(&running);}
 unsigned audio_packets(void){return atomic_load(&packets);}
 unsigned audio_drops(void){return atomic_load(&drops);}
+
+bool audio_connected(void){return atomic_load(&connected);}
+unsigned audio_error(void){return atomic_load(&initError);}
