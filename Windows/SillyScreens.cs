@@ -142,7 +142,7 @@ public sealed class MainWindow : Form {
         stretch.Text="Stretch";stretch.Checked=Read("stretch","0")=="1";stretch.AutoSize=true;stretch.Margin=new Padding(0,26,8,0);
         settings.Controls.Add(cursor);settings.Controls.Add(stretch);remoteMouse.Text="3DS mouse";remoteMouse.AutoSize=true;remoteMouse.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteMouse);remoteAudio.Text="3DS audio";remoteAudio.AutoSize=true;remoteAudio.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteAudio);remoteHid.Text="3DS gamepad / keyboard";remoteHid.AutoSize=true;remoteHid.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteHid);
         Button gamingPreset=new Button();StyleButton(gamingPreset,"Low latency",110);gamingPreset.Click+=delegate { dsResolution.SelectedIndex=2;dsFps.Value=60;quality.Value=40;budget.Value=1200; };settings.Controls.Add(gamingPreset);locked.Add(gamingPreset);
-        nativeMode.Text="Native USB display";nativeMode.AutoSize=true;nativeMode.Margin=new Padding(0,26,8,0);nativeMode.Checked=Read("nativeDisplay",NativeDisplay.Elevated()?"1":"0")=="1";settings.Controls.Add(nativeMode);locked.Add(nativeMode);
+        nativeMode.Text="Native USB display";nativeMode.AutoSize=true;nativeMode.Margin=new Padding(0,26,8,0);nativeMode.Checked=Read("nativeDisplay",(NativeDisplay.Elevated()||NativeDisplay.ServiceRunning())?"1":"0")=="1";settings.Controls.Add(nativeMode);locked.Add(nativeMode);
         nativeMode.CheckedChanged+=delegate{if(!refreshing)RefreshDevices();};
         port.SelectedIndexChanged+=delegate{if(!refreshing)SyncNative();};
         StyleButton(start,"Start",86);start.BackColor=Color.FromArgb(47,103,160);start.Click+=delegate { StartStream(); };settings.Controls.Add(start);
@@ -206,7 +206,7 @@ public sealed class MainWindow : Form {
         if(native!=null&&String.Equals(nativeParent,parent,StringComparison.OrdinalIgnoreCase))return;
         if(unchecked(Environment.TickCount-nativeRetryAt)<0)return;
         DetachNative();
-        try{native=new NativeDisplay();native.Attach(parent);nativeParent=parent;nativePort=port.Text.Trim();GuiConsole.WriteLine("Native display: creating monitor for "+nativePort);}
+        try{bool service=NativeDisplay.ServiceRunning();if(service&&sillyPorts.Count!=1)throw new InvalidOperationException("Connect exactly one Silly Screens S3 for native display.");native=new NativeDisplay(service);if(!service)native.Attach(parent);nativeParent=parent;nativePort=port.Text.Trim();GuiConsole.WriteLine(service?"Native display: Windows service owns monitor for "+nativePort:"Native display: creating monitor for "+nativePort);}
         catch(Exception e){DetachNative();nativeRetryAt=unchecked(Environment.TickCount+5000);GuiConsole.WriteLine("Native display unavailable: "+e.Message);status.Text="Native driver unavailable";}
     }
     void SelectNativeMonitor(){
@@ -242,7 +242,7 @@ public sealed class MainWindow : Form {
         if(worker!=null&&worker.IsAlive)return;
         string com=port.Text.Trim().ToUpperInvariant();if(!Regex.IsMatch(com,@"^COM[0-9]+$")||monitor.SelectedIndex<0){status.Text="Select USB port and monitor";return;}
         NativeDisplay direct=null;
-        if(nativeMode.Checked){SyncNative();string name=NativeDisplay.MonitorName();if(native==null||String.IsNullOrEmpty(name)||monitorNames[monitor.SelectedIndex]!=name){status.Text="Native monitor not ready";GuiConsole.WriteLine("Native mode requires the installed IddCx driver, administrator rights and a connected Silly Screens USB device. No legacy capture fallback.");return;}direct=native;}
+        if(nativeMode.Checked){if(!NativeDisplay.Elevated()){status.Text="Run as administrator for development driver";return;}SyncNative();string name=NativeDisplay.MonitorName();if(native==null||String.IsNullOrEmpty(name)||monitorNames[monitor.SelectedIndex]!=name){status.Text="Native monitor not ready";GuiConsole.WriteLine("Native mode requires the installed IddCx driver, administrator rights and a connected Silly Screens USB device. No legacy capture fallback.");return;}direct=native;}
         int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,renderWidth=dsResolution.SelectedIndex==2?200:dsResolution.SelectedIndex==1?320:400,cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked,mouse=remoteMouse.Checked,audio=remoteAudio.Checked,hid=remoteHid.Checked;
         if(hid&&MessageBox.Show(this,"Allow the connected 3DS to control the PC gamepad and keyboard? The local Wi-Fi is open; enable only in a trusted environment.","Enable 3DS input",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         if(mouse&&MessageBox.Show(this,"The S3 Wi-Fi is open. Enable PC mouse control only in a trusted environment; a connected client can move/click your mouse. Continue?","Enable remote mouse",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
