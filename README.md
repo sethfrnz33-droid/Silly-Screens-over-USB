@@ -6,7 +6,9 @@ Stream a Windows desktop over USB to an ESP32-S3, then wirelessly to a Nintendo 
 
 ## Live Nintendo 3DS demo
 
-![Looping Nintendo 3DS streaming demo — reported average 18 FPS](docs/media/silly-screens-3ds-demo.gif)
+| 3DS streaming demo — reported 18 FPS | Additional hardware demo |
+| --- | --- |
+| ![First looping demo](docs/media/silly-screens-3ds-demo.gif) | ![Second looping demo](docs/media/silly-screens-demo-2.gif) |
 
 [**Watch the 3DS streaming demo (MP4)**](https://github.com/sethfrnz33-droid/Silly-Screens-over-USB/blob/main/docs/media/silly-screens-3ds-demo.mp4?raw=true)
 
