@@ -116,7 +116,7 @@ static void setMode(unsigned mode){
 static void bottom(bool paused,double fps,double mbps){
  consoleClear();
  printf("\x1b[1;1H MENU      PAD       KEYS      MOUSE");
- printf("\x1b[3;1H%s | %.1f FPS | %s",screenMode==SS_GAMEPAD?"GAMEPAD":screenMode==SS_KEYS?"KEYBOARD":screenMode==SS_MOUSE?"MOUSE":"SILLY SCREENS R56",fps,gaming?"GAME":"VIDEO");
+ printf("\x1b[3;1H%s | %.1f FPS | %s",screenMode==SS_GAMEPAD?"GAMEPAD":screenMode==SS_KEYS?"KEYBOARD":screenMode==SS_MOUSE?"MOUSE":"SILLY SCREENS R57",fps,gaming?"GAME":"VIDEO");
  if(screenMode==SS_GAMEPAD){
   printf("\x1b[6;1H LT  [%c]                         RT [%c]",extraButtons&1?'X':' ',extraButtons&2?'X':' ');
   printf("\x1b[9;12H+---------------+");
@@ -135,8 +135,8 @@ static void bottom(bool paused,double fps,double mbps){
   printf("\x1b[13;1H Touch area below tabs = trackpad");
  }else{
   struct in_addr ip;ip.s_addr=(uint32_t)gethostid();printf("\x1b[5;1HWi-Fi %u/3 | %s",(unsigned)osGetWifiStrength(),inet_ntoa(ip));
-  printf("\x1b[7;1H%s\nLast: %s\nErr %d | Seq %lu\n%.2f Mbps | bad %u\nAudio %s | packets %u | drops %u",status,lastFailure,lastError,(unsigned long)seq,mbps,bad,audio_connected()?"LINK":audio_running()?"WAIT":audioWanted?"ERR":"OFF",audio_packets(),audio_drops());
-  if(audioWanted&&!audio_running())printf("\x1b[12;1H DSP error %08X",audio_error());
+  printf("\x1b[7;1H%s\nLast: %s\nErr %d | Seq %lu\n%.2f Mbps | bad %u\nAudio %s | pkts %u | drop %u",status,lastFailure,lastError,(unsigned long)seq,mbps,bad,audio_connected()?"LINK":audio_running()?"WAIT":audioWanted?"ERR":"OFF",audio_packets(),audio_drops());
+  if(audioWanted&&!audio_running())printf("\x1b[12;1H DSP error %08X",audio_error());else printf("\x1b[12;1H Audio underruns %u",audio_underruns());
   printf("\x1b[13;1H Net %.1f Decode %.1f Render %.1f ms",avgNet,avgDecode,avgDisplay);
   printf("\x1b[16;1H GAME/VIDEO      RECONNECT");
   printf("\x1b[20;1H AUDIO           %s",paused?"RESUME":"PAUSE");
