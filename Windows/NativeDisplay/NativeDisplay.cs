@@ -29,6 +29,8 @@ public sealed class NativeDisplay : IDisposable {
     public static bool ServiceRunning(){try{using(var service=new ServiceController("SillyScreensDisplayHost"))return service.Status==ServiceControllerStatus.Running;}catch(InvalidOperationException){return false;}catch(Win32Exception){return false;}}
     public bool CreatedDevice { get { return device!=IntPtr.Zero; } }
     public int CreationResult { get { return creationResult; } }
+    public string EnumerationParent { get; private set; }
+    public string InstanceId { get; private set; }
 
     [StructLayout(LayoutKind.Sequential)]
     struct CreateInfo { public uint Size; public IntPtr Instance,HardwareIds,CompatibleIds,Container; public uint Capabilities;public IntPtr Description,Location,Security; }
@@ -108,7 +110,7 @@ public sealed class NativeDisplay : IDisposable {
         }
         return false;
     }
-    void OnCreated(IntPtr h,int result,IntPtr context,IntPtr instance){creationResult=result;}
+    void OnCreated(IntPtr h,int result,IntPtr context,IntPtr instance){InstanceId=instance==IntPtr.Zero?null:Marshal.PtrToStringUni(instance);creationResult=result;}
     public void Attach(string parent){
         if(disposed)throw new ObjectDisposedException("NativeDisplay");
         if(readerOnly)throw new InvalidOperationException("Frame reader cannot enumerate a device.");
@@ -122,6 +124,15 @@ public sealed class NativeDisplay : IDisposable {
             CreateInfo info=new CreateInfo{Size=(uint)Marshal.SizeOf(typeof(CreateInfo)),Instance=inst,HardwareIds=ids,CompatibleIds=ids,Description=desc,Security=security,Capabilities=11};
             creationResult=int.MinValue;
             int hr=SwDeviceCreate(HardwareId,parent,ref info,0,IntPtr.Zero,callback,IntPtr.Zero,out device);
+            EnumerationParent=parent;
+            if(hr==unchecked((int)0x8007007E)){
+                // Microsoft IddSampleApp uses the root parent. Keep USB presence
+                // gating and handle lifetime in the host even in this fallback.
+                device=IntPtr.Zero;creationResult=int.MinValue;
+                EnumerationParent=@"HTREE\ROOT\0";
+                hr=SwDeviceCreate(HardwareId,EnumerationParent,ref info,0,IntPtr.Zero,callback,IntPtr.Zero,out device);
+                if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate USB parent failed 0x8007007E; root parent failed 0x"+hr.ToString("X8"),hr);}
+            }
             if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate("+parent+") failed: 0x"+hr.ToString("X8"),hr);}
         }finally{if(security!=IntPtr.Zero)LocalFree(security);if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
     }
