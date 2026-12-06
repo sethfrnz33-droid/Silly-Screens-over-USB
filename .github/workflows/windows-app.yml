@@ -1,0 +1,23 @@
+name: Windows GUI
+on:
+  push:
+    paths:
+      - 'Windows/**'
+      - '.github/workflows/windows-app.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run engine self-test
+        shell: powershell
+        run: .\Windows\Build-SillyScreens.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SillyScreens-Windows
+          path: Windows/SillyScreens.exe
+          if-no-files-found: error
