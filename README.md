@@ -4,6 +4,12 @@ Stream a Windows desktop over USB to an ESP32-S3, then wirelessly to a Nintendo 
 
 **Current baseline: R53 native ESP-IDF bridge + SillyScreens Windows GUI + R53 3DS application + R44 CRT receiver.** Follow this README for installation. Older R-series instructions are historical and must not be mixed with this setup.
 
+## Live Nintendo 3DS demo
+
+[**Watch the 3DS streaming demo (MP4)**](https://github.com/sethfrnz33-droid/Silly-Screens-over-USB/blob/main/docs/media/silly-screens-3ds-demo.mp4?raw=true)
+
+Real hardware playback of *The Suite Life of Zack & Cody* on the 3DS: **18 FPS average, reported by the project owner**. Video is a short demonstration of the working streaming setup, not a standardized benchmark. The application targets up to 60 FPS; actual displayed FPS depends on the hardware, image content and shared transport. The demo is a web-compressed copy of the owner-supplied recording.
+
 ## 1. Choose your setup
 
 | What you want | Hardware required | Software you need |
