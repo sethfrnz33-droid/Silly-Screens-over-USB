@@ -1,8 +1,13 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
-enum { SS_MENU=0,SS_GAMEPAD=1,SS_KEYS=2,SS_MOUSE=3 };
+enum { SS_MENU=0,SS_GAMEPAD=1,SS_KEYS=2,SS_MOUSE=3,SS_DRAW=4 };
 static inline int ss_clamp(int v,int lo,int hi){return v<lo?lo:v>hi?hi:v;}
+// Drawing report: full 320 x 192 mirror, 9-bit X, 8-bit Y, absolute marker and left button.
+static inline void ss_draw_report(uint8_t*p,int x,int y,int pressed){
+ x=ss_clamp(x,0,319);y=ss_clamp(y,0,191);
+ p[0]=(uint8_t)x;p[1]=(uint8_t)y;p[2]=(uint8_t)(0x80|((x>>8)<<1)|(pressed?1:0));
+}
 static inline int ss_axis(int v){int a=v<0?-v:v;if(a<=12)return 0;int n=ss_clamp((a-12)*127/144,0,127);return v<0?-n:n;}
 // libctru physical key bits. Physical positions follow Xbox labels.
 static inline void ss_pad(uint8_t*p,uint32_t held,int lx,int ly,int rx,int ry,unsigned extra){
