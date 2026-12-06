@@ -24,7 +24,7 @@ static uint8_t jpeg[MAX_JPEG];
 static bool gaming=true,mouseEnabled=false;
 static unsigned screenMode=SS_MENU,extraButtons=0;static uint8_t keyboardModifiers=0,keyUsage=0;
 static int rightX=0,rightY=0;static bool rightTouch=false,uiDirty=true,keysArmed=false;
-static uint32_t physicalHeld=0;static int circleX=0,circleY=0;
+static uint32_t physicalHeld=0;static double avgNet=0,avgDecode=0,avgDisplay=0;static int circleX=0,circleY=0;
 static uint8_t inputPacket[10];static unsigned inputOffset=0,inputLength=0,inputPhase=0;static uint64_t inputAt=0;
 static uint8_t mousePacket[4];static unsigned mouseOffset=0;static uint64_t mouseAt=0;static bool mousePending=false,mouseRelease=false;
 static uint8_t header[12];static int fd=-1;
@@ -130,6 +130,7 @@ static void bottom(bool paused,double fps,double mbps){
  }else{
   struct in_addr ip;ip.s_addr=(uint32_t)gethostid();printf("\x1b[5;1HWi-Fi %u/3 | %s",(unsigned)osGetWifiStrength(),inet_ntoa(ip));
   printf("\x1b[7;1H%s\nLast: %s\nErr %d | Seq %lu\n%.2f Mbps | bad %u\nAudio %s | drops %u",status,lastFailure,lastError,(unsigned long)seq,mbps,bad,audio_running()?"ON":"OFF",audio_drops());
+  printf("\x1b[13;1H Net %.1f Decode %.1f Render %.1f ms",avgNet,avgDecode,avgDisplay);
   printf("\x1b[16;1H GAME/VIDEO      RECONNECT");
   printf("\x1b[20;1H AUDIO           %s",paused?"RESUME":"PAUSE");
   printf("\x1b[24;1H EXIT");
@@ -168,7 +169,7 @@ int main(void){
   // Physical buttons are exclusively game inputs while the PAD tab is active.
   if(screenMode==SS_MENU){if(down&KEY_START)quit=true;if(down&KEY_A){paused=false;disconnect("Reconnecting");retry=0;}if(down&KEY_B){paused=!paused;if(paused){audio_stop();disconnect("Paused");}else retry=0;}if(down&KEY_X){gaming=!gaming;paused=false;disconnect("Stream mode changed");retry=0;}if(down&KEY_SELECT){if(audio_running())audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}}
   if(!paused&&!quit)tick();
-  uint64_t time=now();if(time-report>=1000){double sec=(time-report)/1000.0;fps=frames/sec;mbps=bytes*8.0/sec/1000000.0;frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;report=time;uiDirty=true;}
+  uint64_t time=now();if(time-report>=1000){double sec=(time-report)/1000.0;fps=frames/sec;mbps=bytes*8.0/sec/1000000.0;if(timed){avgNet=netMs/(double)timed;avgDecode=decodeMs/(double)timed;avgDisplay=displayMs/(double)timed;}frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;report=time;uiDirty=true;}
   if(uiDirty||((screenMode==SS_GAMEPAD)&&time-drawAt>=100)){bottom(paused,fps,mbps);drawAt=time;uiDirty=false;}
   svcSleepThread(500000LL);
  }
