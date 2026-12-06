@@ -116,7 +116,7 @@ static void setMode(unsigned mode){
 static void bottom(bool paused,double fps,double mbps){
  consoleClear();
  printf("\x1b[1;1H MENU      PAD       KEYS      MOUSE");
- printf("\x1b[3;1H%s | %.1f FPS | %s",screenMode==SS_GAMEPAD?"GAMEPAD":screenMode==SS_KEYS?"KEYBOARD":screenMode==SS_MOUSE?"MOUSE":"SILLY SCREENS R57",fps,gaming?"GAME":"VIDEO");
+ printf("\x1b[3;1H%s | %.1f FPS | %s",screenMode==SS_GAMEPAD?"GAMEPAD":screenMode==SS_KEYS?"KEYBOARD":screenMode==SS_MOUSE?"MOUSE":"SILLY SCREENS R58",fps,gaming?"GAME":"VIDEO");
  if(screenMode==SS_GAMEPAD){
   printf("\x1b[6;1H LT  [%c]                         RT [%c]",extraButtons&1?'X':' ',extraButtons&2?'X':' ');
   printf("\x1b[9;12H+---------------+");
@@ -140,7 +140,8 @@ static void bottom(bool paused,double fps,double mbps){
   printf("\x1b[13;1H Net %.1f Decode %.1f Render %.1f ms",avgNet,avgDecode,avgDisplay);
   printf("\x1b[16;1H GAME/VIDEO      RECONNECT");
   printf("\x1b[20;1H AUDIO           %s",paused?"RESUME":"PAUSE");
-  printf("\x1b[24;1H EXIT");
+  printf("\x1b[24;1H VOL -    %u%%    VOL +",audio_gain());
+  printf("\x1b[27;1H EXIT");
  }
  printf("\x1b[29;1H Touch tabs to switch modes");
  gfxFlushBuffers();
@@ -159,7 +160,8 @@ int main(void){
    else if(screenMode==SS_MENU){
     if(touch.py>=112&&touch.py<144){if(touch.px<160){gaming=!gaming;paused=false;disconnect("Stream mode changed");retry=0;}else{paused=false;disconnect("Reconnecting");retry=0;}}
     else if(touch.py>=144&&touch.py<176){if(touch.px<160){audioWanted=!audioWanted;if(!audioWanted)audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}else{paused=!paused;if(paused){audio_stop();disconnect("Paused");}else{retry=0;if(audioWanted&&!audio_running())audio_start();}}}
-    else if(touch.py>=176&&touch.py<208&&touch.px<160)quit=true;
+    else if(touch.py>=176&&touch.py<208){unsigned gain=audio_gain();audio_set_gain(touch.px<160?gain-50:gain+50);}
+    else if(touch.py>=208&&touch.py<232&&touch.px<160)quit=true;
     uiDirty=true;
    }else if(screenMode==SS_GAMEPAD){
     if(touch.px>=88&&touch.px<224&&touch.py>=64&&touch.py<192)rightTouch=true;
