@@ -21,7 +21,7 @@ static std::atomic<uint32_t> clientTiming{0},sendTiming{0};
 // Latest state, bounded relative movement; bit 31 means a report is available.
 static std::atomic<uint32_t> mouseReport{0};
 static void (*padSink)(const uint8_t*)=nullptr;static void (*keySink)(const uint8_t*)=nullptr;static void (*releaseSink)()=nullptr;
-static void mouseInput(const uint8_t*p){if((p[2]&~3u)!=0)return;mouseReport.store(0x80000000u|uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16));}
+static void mouseInput(const uint8_t*p){const unsigned flags=p[2];if((flags&0xfcu)==0x80u){if((unsigned(p[0])|((flags&2u)<<7))>=320u||p[1]>=192u)return;}else if((flags&~3u)!=0)return;mouseReport.store(0x80000000u|uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16));}
 static uint32_t takeMouse(){return mouseReport.exchange(0);}
 // Absolute, lifetime upload credit: one on connection; replenish on acquire with three buffers, on release with two.
 static std::atomic<uint32_t> credit{0};
