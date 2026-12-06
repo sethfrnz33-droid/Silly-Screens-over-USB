@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference='Stop'
 $certificate=Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint" -ErrorAction Stop
 if(!$certificate.HasPrivateKey -or $certificate.NotAfter -le (Get-Date)){throw 'The certificate must have an accessible private key and be valid.'}
-if(!($certificate.EnhancedKeyUsageList | Where-Object {$_.ObjectId.Value -eq '1.3.6.1.5.5.7.3.3'})){throw 'Certificate does not permit code signing.'}
+if(!(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {$_.Thumbprint -eq $Thumbprint})){throw 'Certificate does not permit code signing.'}
 if(!$SignTool){
     $command=Get-Command signtool.exe -ErrorAction SilentlyContinue
     if($command){$SignTool=$command.Source}
