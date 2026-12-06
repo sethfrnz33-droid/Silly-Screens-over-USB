@@ -140,7 +140,7 @@ static void bottom(bool paused,double fps,double mbps){
   printf("\x1b[13;1H Net %.1f Decode %.1f Render %.1f ms",avgNet,avgDecode,avgDisplay);
   printf("\x1b[16;1H GAME/VIDEO      RECONNECT");
   printf("\x1b[20;1H AUDIO           %s",paused?"RESUME":"PAUSE");
-  printf("\x1b[24;1H VOL -    %u%%    VOL +",audio_gain());
+  printf("\x1b[24;1H VOL -    %u%%\x1b[24;25H VOL +",audio_gain());
   printf("\x1b[27;1H EXIT");
  }
  printf("\x1b[29;1H Touch tabs to switch modes");
