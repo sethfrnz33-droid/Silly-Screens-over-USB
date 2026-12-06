@@ -138,6 +138,7 @@ public sealed class MainWindow : Form {
         cursor.Text="Cursor";cursor.Checked=Read("cursor","1")=="1";cursor.AutoSize=true;cursor.Margin=new Padding(8,26,8,0);
         stretch.Text="Stretch";stretch.Checked=Read("stretch","0")=="1";stretch.AutoSize=true;stretch.Margin=new Padding(0,26,8,0);
         settings.Controls.Add(cursor);settings.Controls.Add(stretch);remoteMouse.Text="3DS mouse";remoteMouse.AutoSize=true;remoteMouse.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteMouse);remoteAudio.Text="3DS audio";remoteAudio.AutoSize=true;remoteAudio.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteAudio);remoteHid.Text="3DS gamepad / keyboard";remoteHid.AutoSize=true;remoteHid.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteHid);
+        Button gamingPreset=new Button();StyleButton(gamingPreset,"Low latency",110);gamingPreset.Click+=delegate { dsResolution.SelectedIndex=2;dsFps.Value=60;quality.Value=40;budget.Value=1200; };settings.Controls.Add(gamingPreset);locked.Add(gamingPreset);
         StyleButton(start,"Start",86);start.BackColor=Color.FromArgb(47,103,160);start.Click+=delegate { StartStream(); };settings.Controls.Add(start);
         StyleButton(stop,"Stop",86);stop.Enabled=false;stop.Click+=delegate { RequestStop(); };settings.Controls.Add(stop);
         layout.Controls.Add(settings,0,2);
