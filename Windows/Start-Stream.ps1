@@ -38,6 +38,8 @@ public static class BrickCapture {
   static int dsBytes=0,dsUploaded=0;static long dsSentAt=0,dsLastUpload=0;
   const int MaxJpeg=24576;
   public static bool LegacyCapture=false;
+  public static Func<Bitmap> NativeFrameSource=null;
+  static bool ReadNative(Graphics graphics,Rectangle target){using(Bitmap frame=NativeFrameSource()){if(frame==null)return false;graphics.DrawImage(frame,target,new Rectangle(0,0,frame.Width,frame.Height),GraphicsUnit.Pixel);return true;}}
   public static volatile bool ShowCursor=true;
   // The GUI owns its explicit FPS/cursor controls; legacy launchers still restore both from NVS.
   public static bool UseLaunchCaptureSettings=false;
@@ -553,7 +555,7 @@ public static class BrickCapture {
         while(!latest.Stop){
           if(!dsConnected){lock(latest.Gate){latest.Jpeg=null;}Thread.Sleep(50);continue;}
           var timer=Stopwatch.StartNew();int budget=Math.Max(1800,Math.Min(MaxJpeg,HandheldBudgetKbps*1000/8/Math.Max(20,Math.Min(HandheldFps,dsObservedFps+4))));Rectangle target=ApplyGeometry(basis,View,W,H);g.Clear(Color.Black);
-          if(LegacyCapture||!DirectCapture(g,b,target)){fg.CopyFromScreen(b.Location,Point.Empty,b.Size,CopyPixelOperation.SourceCopy);g.DrawImage(full,target,new Rectangle(0,0,b.Width,b.Height),GraphicsUnit.Pixel);}
+          if(NativeFrameSource!=null){if(!ReadNative(g,target)){Thread.Sleep(5);continue;}}else if(LegacyCapture||!DirectCapture(g,b,target)){fg.CopyFromScreen(b.Location,Point.Empty,b.Size,CopyPixelOperation.SourceCopy);g.DrawImage(full,target,new Rectangle(0,0,b.Width,b.Height),GraphicsUnit.Pixel);}
           if(ShowCursor){var bd=image.LockBits(new Rectangle(0,0,W,H),ImageLockMode.ReadWrite,PixelFormat.Format32bppRgb);try{for(int y=0;y<H;y++)Marshal.Copy(IntPtr.Add(bd.Scan0,y*bd.Stride),pixels,y*W*4,W*4);DrawCursor(pixels,b,target,W,H);for(int y=0;y<H;y++)Marshal.Copy(pixels,y*W*4,IntPtr.Add(bd.Scan0,y*bd.Stride),W*4);}finally{image.UnlockBits(bd);}}
           rg.CompositingMode=CompositingMode.SourceCopy;rg.InterpolationMode=InterpolationMode.NearestNeighbor;
           rg.DrawImage(image,new Point[]{new Point(H,0),new Point(H,W),new Point(0,0)},new Rectangle(0,0,W,H),GraphicsUnit.Pixel);
@@ -698,7 +700,7 @@ public static class BrickCapture {
 
           }else{
             sg.Clear(Color.Black);
-            if(LegacyCapture||!DirectCapture(sg,b,target)){
+            if(NativeFrameSource!=null){if(!ReadNative(sg,target)){Thread.Sleep(5);continue;}}else if(LegacyCapture||!DirectCapture(sg,b,target)){
               fg.CopyFromScreen(b.Location,Point.Empty,b.Size,CopyPixelOperation.SourceCopy);
               sg.DrawImage(full,target,new Rectangle(0,0,b.Width,b.Height),GraphicsUnit.Pixel);
             }
