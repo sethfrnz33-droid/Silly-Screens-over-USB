@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+& (Join-Path $root 'NativeDisplay\Build-NativeCallback.ps1')
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 if (!(Test-Path $csc)) { throw '.NET Framework 4.x compiler was not found.' }
