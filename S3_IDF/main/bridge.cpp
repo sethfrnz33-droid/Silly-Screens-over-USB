@@ -14,6 +14,7 @@
 #endif
 #include "HandheldServer.h"
 #include "LocalNetwork.h"
+#include "HandheldAudio.h"
 
 // Native ESP-IDF N16R8 bridge; unchanged wire protocol.
 static const uint32_t CRT_IP=inet_addr("192.168.83.2");
@@ -220,6 +221,8 @@ void stream(){
   uint32_t report=millis(),last=report,bytes=0,started=0,lastYield=micros();
   size_t pending=0;
   chunks=ackCount=stalls=tcpUs=queuePeak=0;reverseUsed=0;socketError=0;fault="IDLE";streaming=true;forwardQueue.reset();forwardBlocked=false;mux.reset();mux.jpegBegin=dsEnabled?ds::begin:nullptr;mux.jpegPart=dsEnabled?dsPart:nullptr;
+  bool audioAvailable=dsEnabled&&sound54::start(),audioSent=false;
+  mux.audioBegin=audioAvailable?sound54::begin:nullptr;mux.audioPart=audioAvailable?sound54::part:nullptr;
   uint32_t dsReport=millis()-500,netReport=millis()-500,memReport=millis()-500,creditSent=0;bool creditKnown=false,connectionSent=false;
   while(usbOnline()&&!overflow.load()){
     heartbeat();
@@ -230,6 +233,7 @@ void stream(){
         if(!writeCDC(d,sizeof(d))){fault="USBT";break;}creditSent=credit;connectionSent=online;creditKnown=true;
       }
     }
+    if(audioAvailable&&audioSent!=sound54::online.load()&&tud_cdc_n_write_available(0)>=5){bool a=sound54::online.load();uint8_t d[5];ds::appendRecord(d,'O',a);if(!writeCDC(d,sizeof(d))){fault="USBT";break;}audioSent=a;}
     if(dsEnabled&&tud_cdc_n_write_available(0)>=5){uint32_t reportMouse=ds::takeMouse();if(reportMouse){uint8_t d[5];ds::appendRecord(d,'M',reportMouse&0x00ffffffu);if(!writeCDC(d,sizeof(d))){fault="USBT";break;}}}
     if(dsEnabled&&millis()-dsReport>=500&&tud_cdc_n_write_available(0)>=ds::DIAG_SIZE){uint8_t d[ds::DIAG_SIZE];ds::diagnostics(d,stations());if(!writeCDC(d,sizeof(d))){fault="USBT";break;}dsReport=millis();}
     if(dsEnabled&&millis()-netReport>=500&&tud_cdc_n_write_available(0)>=apnet::DIAG_SIZE){uint8_t d[apnet::DIAG_SIZE];apnet::diagnostics(d);if(!writeCDC(d,sizeof(d))){fault="USBT";break;}netReport=millis();}
@@ -269,7 +273,7 @@ void stream(){
       tcpUs=queuePeak=0;report=millis();bytes=0;}
   }
   if(strcmp(fault,"STOP")!=0){if(!usbOnline())fault="USB!";else if(overflow.load())fault="OVER";}
-  streaming=false;crt.stop();if(dsEnabled)ds::stop();
+  streaming=false;if(audioAvailable){sound54::stop();}crt.stop();if(dsEnabled)ds::stop();
   Serial0.printf("R44 link ended: %s | batches %u | display ACKs %u | TCP waits %u | stations %d | RX queued %d | heap %u\n",fault,(unsigned)chunks,(unsigned)ackCount,(unsigned)stalls,stations(),Serial.available(),(unsigned)internalFree());
   Serial0.printf("R44 last socket errno %d\n",socketError);
   if(usbOnline()){uint8_t error[5]={uint8_t(!strcmp(fault,"STOP")?'S':'E')};memcpy(error+1,fault,4);writeCDC(error,5);}

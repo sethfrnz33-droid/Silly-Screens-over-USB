@@ -110,6 +110,7 @@ AccessControlInfo:
     - ns:s
     - ptm:u
     - soc:U
+    - dsp::DSP
     - ldr:ro
 SystemControlInfo:
   SaveDataSize: 0KB
@@ -119,6 +120,7 @@ SystemControlInfo:
     ac: 0x0004013000002402L
     cfg: 0x0004013000001702L
     gsp: 0x0004013000001c02L
+    dsp: 0x0004013000001a02L
     hid: 0x0004013000001d02L
     ndm: 0x0004013000002b02L
     nwm: 0x0004013000002d02L

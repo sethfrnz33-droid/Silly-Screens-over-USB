@@ -14,6 +14,7 @@
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include "video.h"
+#include "audio.h"
 #include "connect_state.h"
 #define SOC_SIZE (1024*1024)
 #define SERVER "192.168.83.1"
@@ -97,15 +98,16 @@ int main(void){
  uint64_t report=now()-1000;bool paused=false;
  while(aptMainLoop()){
   hidScanInput();uint32_t keys=hidKeysDown();if(keys&KEY_START)break;
+  if(keys&KEY_SELECT){if(audio_running())audio_stop();else if(!audio_start())strcpy(status,"Audio DSP unavailable (dspfirm.cdc)");}
   if(keys&KEY_Y){mouseEnabled=!mouseEnabled;if(!mouseEnabled)mouseRelease=true;}
   if(keys&KEY_X){gaming=!gaming;paused=false;disconnect("Mode changed; reconnecting");retry=0;}
   if(keys&KEY_A){paused=false;disconnect("Reconnecting");retry=0;}
-  if(keys&KEY_B){paused=!paused;if(paused)disconnect("Paused");else{retry=0;strcpy(status,"Resuming");}}
+  if(keys&KEY_B){paused=!paused;if(paused){audio_stop();disconnect("Paused");}else{retry=0;strcpy(status,"Resuming");}}
   if(!paused)tick();
-  uint64_t t=now();if(t-report>=1000){double sec=(t-report)/1000.0;consoleClear();struct in_addr ip;ip.s_addr=(uint32_t)gethostid();const char *local=inet_ntoa(ip);printf("SILLY SCREENS R54 / %s 400x240\nWi-Fi bars %u/3 | IP %s\nServer %s:%d\n%s\nLast: %s\nerrno %d | start %d | check %d\nPoll 0x%X | checks %u\nConnections %u | stream starts %u\nHeaders %u | complete JPEG %u\nPayload %u/%u bytes\nFrame %lu | decode errors %u\nDisplay %.1f FPS | %.2f Mbps\n\nA reconnect | B pause | X mode\nY mouse %s | L/R click | START exit\n",gaming?"GAME":"VIDEO",(unsigned)osGetWifiStrength(),local?local:"unknown",SERVER,PORT,status,lastFailure,lastError,initialConnectError,confirmError,(unsigned)connectEvents,confirmAttempts,reconnects,requested,headers,complete,(unsigned)used,(unsigned)expected,(unsigned long)seq,bad,frames/sec,bytes*8.0/sec/1000000.0,mouseEnabled?"ON":"OFF");printf("Avg ms: net %.1f (head %.1f/body %.1f)\nDecode %.1f | display %.1f\n",netMs/(double)(timed?timed:1),headerMs/(double)(timed?timed:1),bodyMs/(double)(timed?timed:1),decodeMs/(double)(timed?timed:1),displayMs/(double)(timed?timed:1));frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;report=t;gfxFlushBuffers();}
+  uint64_t t=now();if(t-report>=1000){double sec=(t-report)/1000.0;consoleClear();struct in_addr ip;ip.s_addr=(uint32_t)gethostid();const char *local=inet_ntoa(ip);printf("SILLY SCREENS R54 / %s 400x240\nWi-Fi bars %u/3 | IP %s\nServer %s:%d\n%s\nLast: %s\nerrno %d | start %d | check %d\nPoll 0x%X | checks %u\nConnections %u | stream starts %u\nHeaders %u | complete JPEG %u\nPayload %u/%u bytes\nFrame %lu | decode errors %u\nDisplay %.1f FPS | %.2f Mbps\n\nA reconnect | B pause | X mode\nY mouse %s | L/R click | START exit\n",gaming?"GAME":"VIDEO",(unsigned)osGetWifiStrength(),local?local:"unknown",SERVER,PORT,status,lastFailure,lastError,initialConnectError,confirmError,(unsigned)connectEvents,confirmAttempts,reconnects,requested,headers,complete,(unsigned)used,(unsigned)expected,(unsigned long)seq,bad,frames/sec,bytes*8.0/sec/1000000.0,mouseEnabled?"ON":"OFF");printf("Avg ms: net %.1f (head %.1f/body %.1f)\nDecode %.1f | display %.1f\n",netMs/(double)(timed?timed:1),headerMs/(double)(timed?timed:1),bodyMs/(double)(timed?timed:1),decodeMs/(double)(timed?timed:1),displayMs/(double)(timed?timed:1));frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;printf("SELECT audio %s | packets %u | drops %u\n",audio_running()?"ON":"OFF",audio_packets(),audio_drops());report=t;gfxFlushBuffers();}
   // Poll networking independently of the 60 Hz display refresh.
   svcSleepThread(500000LL);
  }
- if(fd>=0)close(fd);
+ audio_stop();if(fd>=0)close(fd);
  socExit();free(soc);gfxExit();return 0;
 }

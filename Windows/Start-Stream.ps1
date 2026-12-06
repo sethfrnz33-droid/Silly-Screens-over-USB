@@ -18,7 +18,8 @@ public static class BrickCapture {
   public static bool ColorTest=false;
   public static bool Handheld=false,HandheldOnly=false;
   public static int HandheldFps=60,HandheldQuality=65,HandheldBudgetKbps=3000;
-  public static bool AllowHandheldMouse=false;
+  public static bool AllowHandheldMouse=false,HandheldAudio=false;
+  static volatile bool dsAudioOnline=false;
   public static int HandheldWidth=400; // 400/320/200; R54 client accepts reduced rasters
   static volatile bool dsConnected=false;
   static uint dsSeq=0,dsPending=0,dsCredit=0,dsUsedCredit=0;
@@ -367,6 +368,7 @@ public static class BrickCapture {
   }
   static bool Diagnostic(byte[] message){uint value=Get32(message,1);
     switch(message[0]){
+      case (byte)'O': dsAudioOnline=value!=0;Console.WriteLine("3DS audio TCP {0}",dsAudioOnline?"CONNECTED":"DISCONNECTED");return true;
       case (byte)'M': MouseRecord(value);return true;
       case (byte)'n': netFlags=value;return true;
       case (byte)'l': netLeases=value;return true;
@@ -456,6 +458,73 @@ public static class BrickCapture {
     }
     return running;
   }
+
+  // Shared-mode WASAPI loopback: 24 kHz stereo PCM16, 20 ms packets.
+  sealed class Wasapi54 {
+    [ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator {}
+    [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IEnum {
+      [PreserveSig] int EnumAudioEndpoints(int flow,uint mask,out IntPtr devices);
+      [PreserveSig] int GetDefaultAudioEndpoint(int flow,int role,out IDevice device);
+    }
+    [ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevice {
+      [PreserveSig] int Activate(ref Guid id,uint context,IntPtr activation,[MarshalAs(UnmanagedType.IUnknown)] out object service);
+    }
+    [ComImport,Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IClient {
+      [PreserveSig] int Initialize(int mode,uint flags,long duration,long periodicity,IntPtr format,IntPtr session);
+      [PreserveSig] int GetBufferSize(out uint size);
+      [PreserveSig] int GetStreamLatency(out long latency);
+      [PreserveSig] int GetCurrentPadding(out uint padding);
+      [PreserveSig] int IsFormatSupported(int mode,IntPtr format,out IntPtr closest);
+      [PreserveSig] int GetMixFormat(out IntPtr format);
+      [PreserveSig] int GetDevicePeriod(out long defaultPeriod,out long minimum);
+      [PreserveSig] int Start();
+      [PreserveSig] int Stop();
+      [PreserveSig] int Reset();
+      [PreserveSig] int SetEventHandle(IntPtr handle);
+      [PreserveSig] int GetService(ref Guid id,[MarshalAs(UnmanagedType.IUnknown)] out object service);
+    }
+    [ComImport,Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ICapture {
+      [PreserveSig] int GetBuffer(out IntPtr data,out uint frames,out uint flags,out ulong pos,out ulong qpc);
+      [PreserveSig] int ReleaseBuffer(uint frames);
+      [PreserveSig] int GetNextPacketSize(out uint frames);
+    }
+    [StructLayout(LayoutKind.Sequential,Pack=2)] struct Wave {
+      public ushort tag,channels;public uint samples,bytes;public ushort align,bits,extra;
+    }
+    public volatile bool Stop;
+    public volatile Exception Error;
+    public bool Reported;
+    readonly object gate=new object();
+    readonly Queue<byte[]> packets=new Queue<byte[]>();
+    byte[] packet=new byte[1920];int used=0;
+    public byte[] Take(){lock(gate){if(!dsAudioOnline){packets.Clear();return null;}return packets.Count>0?packets.Dequeue():null;}}
+    void Feed(byte[] b){if(!dsAudioOnline){used=0;lock(gate)packets.Clear();return;}int pos=0;while(pos<b.Length){int n=Math.Min(packet.Length-used,b.Length-pos);Buffer.BlockCopy(b,pos,packet,used,n);pos+=n;used+=n;if(used==packet.Length){lock(gate){while(packets.Count>=2)packets.Dequeue();packets.Enqueue(packet);}packet=new byte[1920];used=0;}}}
+    static void Check(int hr){if(hr<0)Marshal.ThrowExceptionForHR(hr);}
+    static void Release(object o){if(o!=null&&Marshal.IsComObject(o))Marshal.ReleaseComObject(o);}
+    public void Run(){
+      IEnum enumerator=null;IDevice device=null;IClient client=null;ICapture capture=null;IntPtr format=IntPtr.Zero;bool playing=false;
+      try{
+        enumerator=(IEnum)new Enumerator();Check(enumerator.GetDefaultAudioEndpoint(0,1,out device));
+        Guid iid=typeof(IClient).GUID;object raw;Check(device.Activate(ref iid,23,IntPtr.Zero,out raw));client=(IClient)raw;
+        Wave wave=new Wave();wave.tag=1;wave.channels=2;wave.samples=24000;wave.bytes=96000;wave.align=4;wave.bits=16;
+        format=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Wave)));Marshal.StructureToPtr(wave,format,false);
+        Check(client.Initialize(0,0x88020000u,400000,0,format,IntPtr.Zero));
+        iid=typeof(ICapture).GUID;Check(client.GetService(ref iid,out raw));capture=(ICapture)raw;Check(client.Start());playing=true;
+        Console.WriteLine("Audio loopback active: 24 kHz stereo PCM16");
+        while(!Stop){
+          uint n;Check(capture.GetNextPacketSize(out n));
+          while(n>0&&!Stop){
+            IntPtr data;uint frames,flags;ulong pos,qpc;Check(capture.GetBuffer(out data,out frames,out flags,out pos,out qpc));
+            try{if(frames>0&&frames<=240000){byte[] b=new byte[checked((int)frames*4)];if((flags&2)==0)Marshal.Copy(data,b,0,b.Length);Feed(b);}}finally{Check(capture.ReleaseBuffer(frames));}
+            Check(capture.GetNextPacketSize(out n));
+          }
+          Thread.Sleep(2);
+        }
+      }catch(Exception e){Error=e;}
+      finally{if(playing)client.Stop();if(format!=IntPtr.Zero)Marshal.FreeHGlobal(format);Release(capture);Release(client);Release(device);Release(enumerator);}
+    }
+  }
+
   sealed class HandheldLatest { public volatile bool Stop;public readonly object Gate=new object();public byte[] Jpeg;public Exception Error; }
   static byte[] EncodeJpeg(Bitmap image,ImageCodecInfo codec,int quality,out int usedQuality){
     usedQuality=quality;
@@ -510,9 +579,12 @@ public static class BrickCapture {
     var latest=new Latest();
     var worker=new Thread(delegate(){try{Capture(latest,monitor,stretch);}catch(Exception e){lock(latest.Gate){latest.Error=e;}latest.Ready.Set();}});
     worker.IsBackground=true;if(!HandheldOnly)worker.Start();
-    ReleaseMouse();mouseAt=0;dsConnected=false;dsSeq=dsPending=dsCredit=dsUsedCredit=0;dsObservedFps=30;psramFlags=clientTiming=sendTiming=0;creditKnown=memKnown=false;psramKiB=psramTotalKiB=crtQueued=crtQueuePeak=s3Reset=0;dsBytes=dsUploaded=0;dsDiag=false;dsDiagAt=0;dsStage=dsStations=dsFailure=dsPeer=dsRequests=dsReceived=dsPublished=dsDelivered=dsDecoded=dsBad=dsLastSeq=0;dsErr=0;netFlags=netLeases=netIP=netDNS=netHTTP=0;dsCaptured=dsSkipped=0;dsJpegSize=0;
+    ReleaseMouse();mouseAt=0;dsAudioOnline=false;dsConnected=false;dsSeq=dsPending=dsCredit=dsUsedCredit=0;dsObservedFps=30;psramFlags=clientTiming=sendTiming=0;creditKnown=memKnown=false;psramKiB=psramTotalKiB=crtQueued=crtQueuePeak=s3Reset=0;dsBytes=dsUploaded=0;dsDiag=false;dsDiagAt=0;dsStage=dsStations=dsFailure=dsPeer=dsRequests=dsReceived=dsPublished=dsDelivered=dsDecoded=dsBad=dsLastSeq=0;dsErr=0;netFlags=netLeases=netIP=netDNS=netHTTP=0;dsCaptured=dsSkipped=0;dsJpegSize=0;
     HandheldLatest handheld=null;Thread dsWorker=null;
     if(Handheld||HandheldOnly){handheld=new HandheldLatest();dsWorker=new Thread(delegate(){CaptureHandheld(handheld,monitor,stretch);});dsWorker.IsBackground=true;dsWorker.Start();}
+    Wasapi54 audio=null;Thread audioWorker=null;
+    if(HandheldAudio&&handheld!=null){audio=new Wasapi54();audioWorker=new Thread(audio.Run);audioWorker.IsBackground=true;audioWorker.SetApartmentState(ApartmentState.MTA);audioWorker.Start();}
+    uint audioSeq=0;
     var pending=new Queue<Pending>();byte[] previous=null;int displayed=0;uint seq=0;long bytes=0;
     uint previousDisplayed=0;bool displayBaseline=false;var stats=Stopwatch.StartNew();usbWriteMs=0;sentFrames=0;crtParse=crtRender=-1;tcpBusy=queuePeak=crtHeap=s3Heap=s3MinHeap=-1;
     Help();
@@ -539,6 +611,7 @@ public static class BrickCapture {
         if(dsPending!=0&&NowMs()-dsSentAt>3500)throw new IOException("3DS upload ACK timed out");
         if(handheld!=null&&dsDiag&&NowMs()-dsDiagAt>5000)throw new IOException("S3 telemetry stalled; restarting USB session");
         if(handheld!=null){lock(handheld.Gate){if(handheld.Error!=null)throw new IOException("3DS capture failed",handheld.Error);}SendHandheld(usb,handheld,pending);}
+        if(audio!=null){if(audio.Error!=null&&!audio.Reported){Console.WriteLine("Audio unavailable: "+audio.Error.Message);audio.Reported=true;}byte[] pcm=audio.Take();if(dsAudioOnline&&pcm!=null){int outstanding=dsBytes;foreach(Pending item in pending)outstanding+=item.Bytes;if(outstanding+1932<=MaxOutstanding){byte[] wire=new byte[1932];wire[0]=66;wire[1]=65;wire[2]=53;wire[3]=52;Put32(wire,4,++audioSeq);Put32(wire,8,1920);Buffer.BlockCopy(pcm,0,wire,12,1920);WriteUSB(usb,wire,"3DS audio upload");}}}
         // A full CRT window must not block 3DS credits, USB ACK draining or diagnostics.
         if(pending.Count>0&&NowMs()-pending.Peek().SentAt>9000)throw new IOException("CRT display ACK timed out after USB write completed");
         bool sentCrt=false;
@@ -577,7 +650,7 @@ public static class BrickCapture {
           usbWriteMs=0;sentFrames=0;displayed=0;bytes=0;stats.Restart();
         }
       }
-    }finally{ReleaseMouse();latest.Stop=true;latest.Ready.Set();if(HandheldOnly||worker.Join(2000))latest.Ready.Dispose();if(handheld!=null){handheld.Stop=true;dsWorker.Join(2000);}}
+    }finally{if(audio!=null){audio.Stop=true;audioWorker.Join(2000);}dsAudioOnline=false;ReleaseMouse();latest.Stop=true;latest.Ready.Set();if(HandheldOnly||worker.Join(2000))latest.Ready.Dispose();if(handheld!=null){handheld.Stop=true;dsWorker.Join(2000);}}
   }
   [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
   [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window,IntPtr dc);
