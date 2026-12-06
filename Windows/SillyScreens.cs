@@ -129,11 +129,11 @@ public sealed class MainWindow : Form {
         StyleButton(displayModes,"Resolution...",112);displayModes.Click+=delegate { ChangeSourceResolution(); };config.Controls.Add(displayModes);
         layout.Controls.Add(config,0,1);
         var settings = Row(); settings.WrapContents=true;
-        ConfigureCombo(dsResolution,110,false);dsResolution.Items.AddRange(new object[]{"400 x 240","320 x 192","200 x 120"});dsResolution.SelectedIndex=ClampInt(Read("dsResolution","0"),0,2,0);
+        ConfigureCombo(dsResolution,110,false);dsResolution.Items.AddRange(new object[]{"400 x 240","320 x 192","200 x 120"});dsResolution.SelectedIndex=ClampInt(Read("dsResolution","2"),0,2,2);
         Number(crtFps,1,120,ClampInt(Read("crt","31"),1,120,31),70);
         Number(dsFps,1,60,ClampInt(Read("ds","60"),1,60,60),70);
-        Number(quality,15,95,ClampInt(Read("quality","65"),15,95,65),70);
-        Number(budget,500,10000,ClampInt(Read("budget","3000"),500,10000,3000),86);
+        Number(quality,15,95,ClampInt(Read("quality","45"),15,95,45),70);
+        Number(budget,500,10000,ClampInt(Read("budget","1500"),500,10000,1500),86);
         AddField(settings,"3DS render",dsResolution);AddField(settings,"CRT FPS",crtFps);AddField(settings,"3DS FPS",dsFps);AddField(settings,"JPEG quality",quality);AddField(settings,"3DS kbps",budget);
         cursor.Text="Cursor";cursor.Checked=Read("cursor","1")=="1";cursor.AutoSize=true;cursor.Margin=new Padding(8,26,8,0);
         stretch.Text="Stretch";stretch.Checked=Read("stretch","0")=="1";stretch.AutoSize=true;stretch.Margin=new Padding(0,26,8,0);
