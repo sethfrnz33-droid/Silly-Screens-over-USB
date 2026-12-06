@@ -137,14 +137,17 @@ public sealed class NativeDisplay : IDisposable {
                 if(error!=21){file.Dispose();file=null;}return null;
             }
             int w,h,stride;if(n>int.MaxValue||!ValidFrame(wire,(int)n,out w,out h,out stride))throw new InvalidOperationException("Invalid native display frame.");
+            return DecodeFrame(wire,w,h,stride);
+        }
+    }
+    static Bitmap DecodeFrame(byte[] bytes,int w,int h,int stride){
             Bitmap b=new Bitmap(w,h,PixelFormat.Format32bppRgb);
             try{
                 BitmapData data=b.LockBits(new Rectangle(0,0,w,h),ImageLockMode.WriteOnly,PixelFormat.Format32bppRgb);
-                try{for(int y=0;y<h;y++)Marshal.Copy(wire,Header+y*stride,IntPtr.Add(data.Scan0,y*data.Stride),stride);}
+                try{for(int y=0;y<h;y++)Marshal.Copy(bytes,Header+y*stride,IntPtr.Add(data.Scan0,y*data.Stride),stride);}
                 finally{b.UnlockBits(data);}
                 return b;
             }catch{b.Dispose();throw;}
-        }
     }
     public void Dispose(){
         lock(gate){
@@ -155,10 +158,22 @@ public sealed class NativeDisplay : IDisposable {
         GC.KeepAlive(callback);
     }
     public static void SelfTest(){
-        byte[] b=new byte[24+800*480*4];uint[] fields={0x31465353,1,800,480,3200,7};
-        for(int i=0;i<fields.Length;i++)Buffer.BlockCopy(BitConverter.GetBytes(fields[i]),0,b,i*4,4);
-        int w,h,s;if(!ValidFrame(b,b.Length,out w,out h,out s)||w!=800||h!=480||s!=3200)throw new Exception("native frame validation");
-        if(ValidFrame(b,b.Length-1,out w,out h,out s))throw new Exception("truncated native frame accepted");
-        b[0]=0;if(ValidFrame(b,b.Length,out w,out h,out s))throw new Exception("invalid native magic accepted");
+        foreach(Size mode in new[]{new Size(1,1),new Size(640,480),new Size(800,480),new Size(1024,768),new Size(1280,768)}){
+            byte[] b=new byte[Header+mode.Width*mode.Height*4];
+            uint[] fields={0x31465353,1,(uint)mode.Width,(uint)mode.Height,(uint)mode.Width*4,7};
+            for(int i=0;i<fields.Length;i++)Buffer.BlockCopy(BitConverter.GetBytes(fields[i]),0,b,i*4,4);
+            int w,h,s;if(!ValidFrame(b,b.Length,out w,out h,out s)||w!=mode.Width||h!=mode.Height||s!=mode.Width*4)throw new Exception("native frame validation");
+            if(ValidFrame(b,b.Length-1,out w,out h,out s)||ValidFrame(b,b.Length+1,out w,out h,out s))throw new Exception("invalid frame length accepted");
+            b[Header]=19;b[Header+1]=73;b[Header+2]=231;int end=b.Length-4;b[end]=19;b[end+1]=73;b[end+2]=231;
+            using(Bitmap bitmap=DecodeFrame(b,mode.Width,mode.Height,mode.Width*4)){
+                Color pixel=bitmap.GetPixel(0,0),last=bitmap.GetPixel(mode.Width-1,mode.Height-1);
+                if(pixel.R!=231||pixel.G!=73||pixel.B!=19||last.ToArgb()!=pixel.ToArgb())throw new Exception("native BGRA stride/orientation");
+            }
+            foreach(int field in new[]{0,1,2,3,4}){
+                byte[] save=new byte[4];Buffer.BlockCopy(b,field*4,save,0,4);Array.Clear(b,field*4,4);
+                if(ValidFrame(b,b.Length,out w,out h,out s))throw new Exception("invalid native header accepted");
+                Buffer.BlockCopy(save,0,b,field*4,4);
+            }
+        }
     }
 }
