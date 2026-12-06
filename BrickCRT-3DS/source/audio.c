@@ -83,4 +83,4 @@ unsigned audio_error(void){return atomic_load(&initError);}
 unsigned audio_underruns(void){return atomic_load(&underruns);}
 
 unsigned audio_gain(void){return atomic_load(&gainPercent);}
-void audio_set_gain(unsigned percent){atomic_store(&gainPercent,percent<100?100:percent>300?300:percent);}
+void audio_set_gain(unsigned percent){atomic_store(&gainPercent,percent<100?100:percent>800?800:percent);}
