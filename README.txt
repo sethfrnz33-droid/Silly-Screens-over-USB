@@ -1,3 +1,9 @@
+HISTORICAL RELEASE NOTES — NOT CURRENT INSTALLATION INSTRUCTIONS
+
+For R53 and later, use README.md at the repository root. The current S3
+uses ESP-IDF 5.3.1, and the Windows app is SillyScreens.exe. Do not follow
+the old Arduino S3 or ZIP installation procedures below.
+
 BRICKCRT R52 — CONTINUOUS 3DS STREAM / STALL DIAGNOSTICS
 
 Install all three R52 components together: reflash S3_USB_Bridge, rebuild and
