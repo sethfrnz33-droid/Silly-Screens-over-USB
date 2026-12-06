@@ -12,23 +12,42 @@ if($LASTEXITCODE -ne 0){throw "PnPUtil failed: $LASTEXITCODE"}
 # Install only the first-party enumerator in an administrator-controlled location.
 $source=Join-Path $PSScriptRoot 'SillyScreensDisplayHost.exe'
 if(!(Test-Path $source)){throw 'Build Windows\Build-SillyScreens.ps1 first; the native display service executable is missing.'}
-$destination=Join-Path $env:ProgramFiles 'SillyScreens\NativeDisplay'
-New-Item -ItemType Directory -Path $destination -Force | Out-Null
-$parent=Split-Path $destination
-foreach($dir in @($parent,$destination)){
-    if((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing a reparse-point service installation directory.'}
-    # Restrict writes to SYSTEM and Administrators; normal users may read.
-    & icacls.exe $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'
-    if($LASTEXITCODE -ne 0){throw 'Failed to protect service directory.'}
+$parent=Join-Path $env:ProgramFiles 'SillyScreens'
+$destination=Join-Path $parent 'NativeDisplay'
+function Protect-Directory([string]$dir){
+    if(Test-Path -LiteralPath $dir){
+        $item=Get-Item -LiteralPath $dir
+        if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid or reparse-point service installation directory.'}
+    }else{New-Item -ItemType Directory -Path $dir | Out-Null}
+    $security=New-Object Security.AccessControl.DirectorySecurity
+    $security.SetAccessRuleProtection($true,$false)
+    $admins=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $security.SetOwner($admins)
+    foreach($entry in @(@('S-1-5-18','FullControl'),@('S-1-5-32-544','FullControl'),@('S-1-5-32-545','ReadAndExecute'))){
+        $sid=[Security.Principal.SecurityIdentifier]::new($entry[0])
+        $rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,$entry[1],'ContainerInherit,ObjectInherit','None','Allow')
+        $security.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $dir -AclObject $security
 }
+Protect-Directory $parent
+Protect-Directory $destination
 $name='SillyScreensDisplayHost'
-$existing=Get-Service -Name $name -ErrorAction SilentlyContinue
-if($existing){Stop-Service -Name $name -ErrorAction Stop; $existing.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15))}
 $exe=Join-Path $destination 'SillyScreensDisplayHost.exe'
-if(Test-Path $exe){Remove-Item -LiteralPath $exe -Force}
-Copy-Item -LiteralPath $source -Destination $exe
 $bin='"'+$exe+'"'
-if($existing){& sc.exe config $name binPath= $bin start= auto obj= LocalSystem}else{& sc.exe create $name binPath= $bin start= auto obj= LocalSystem DisplayName= 'Silly Screens USB Display'}
-if($LASTEXITCODE -ne 0){throw 'Service registration failed.'}
+$existing=Get-Service -Name $name -ErrorAction SilentlyContinue
+if($existing){
+    $registered=(Get-CimInstance Win32_Service -Filter "Name='$name'").PathName
+    if($registered -ne $bin){throw 'Existing service points to a different executable; refusing to overwrite it.'}
+    Stop-Service -Name $name -ErrorAction Stop
+    $existing.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15))
+}
+if(Test-Path -LiteralPath $exe){
+    if((Get-Item -LiteralPath $exe).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing a reparse-point executable.'}
+    Remove-Item -LiteralPath $exe -Force
+}
+Copy-Item -LiteralPath $source -Destination $exe
+if($existing){Set-Service -Name $name -StartupType Automatic}
+else{New-Service -Name $name -BinaryPathName $bin -StartupType Automatic -DisplayName 'Silly Screens USB Display' | Out-Null}
 Start-Service -Name $name
 Write-Host 'Installed native driver and USB monitor service. Plug in the S3; Windows should enumerate the display. Use the administrator GUI for development frame access.'
