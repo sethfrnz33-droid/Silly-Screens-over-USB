@@ -17,6 +17,7 @@ jobs:
           path: |
             Windows/SillyScreens.exe
             Windows/Start-Stream.ps1
+            Windows/NativeDisplay/SillyScreensDisplayHost.exe
   driver:
     runs-on: windows-2025-vs2026
     steps:
