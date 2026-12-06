@@ -20,7 +20,7 @@ try {
     }
     $env:PATH=(($toolDirs | Select-Object -Unique) -join ';')+';'+$env:PATH
     Write-Host "WDK tool path: $($stamp.DirectoryName)"
-    & $msbuild.Source SillyScreensDisplay.vcxproj /m /p:Configuration=$Configuration /p:Platform=x64 /p:SignMode=Off
+    & $msbuild.Source SillyScreensDisplay.vcxproj /m /p:Configuration=$Configuration /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:SignMode=Off
     if($LASTEXITCODE -ne 0){throw 'Native display driver build failed.'}
     $inf=Get-ChildItem -Path (Join-Path $driver "x64\$Configuration") -Recurse -Filter SillyScreensDisplay.inf -ErrorAction SilentlyContinue | Where-Object {Test-Path (Join-Path $_.Directory.FullName 'SillyScreensDisplay.dll')} | Select-Object -First 1
     if(!$inf){throw 'Driver INF/DLL package not produced.'}
