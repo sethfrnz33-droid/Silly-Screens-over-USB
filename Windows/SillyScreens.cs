@@ -89,7 +89,7 @@ public sealed class MainWindow : Form {
     readonly Button displayModes = new Button();
     readonly CheckBox nativeMode=new CheckBox();
     readonly Dictionary<string,string> sillyPorts=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-    NativeDisplay native;string nativeParent,nativePort;bool refreshing;int nativeRetryAt;
+    NativeDisplay native;string nativeParent,nativePort;bool refreshing;int nativeRetryAt=Environment.TickCount;
     bool devicesDirty; int deviceRefreshAt;
     readonly NumericUpDown crtFps = new NumericUpDown(), dsFps = new NumericUpDown(), quality = new NumericUpDown(), budget = new NumericUpDown();
     readonly CheckBox cursor = new CheckBox(), stretch = new CheckBox(), remoteMouse = new CheckBox(), remoteAudio = new CheckBox(), remoteHid = new CheckBox();
@@ -224,6 +224,10 @@ public sealed class MainWindow : Form {
         try{using(var search=new ManagementObjectSearcher("SELECT DeviceID, PNPDeviceID, Name FROM Win32_SerialPort"))using(var results=search.Get()){
             foreach(ManagementObject dev in results){string id=Convert.ToString(dev["DeviceID"]);string pnp=Convert.ToString(dev["PNPDeviceID"]);if(pnp.IndexOf("VID_303A",StringComparison.OrdinalIgnoreCase)>=0&&ports.Contains(id,StringComparer.OrdinalIgnoreCase)){esp.Add(id);if(NativeDisplay.IsSillyUsb(pnp))sillyPorts[id]=pnp;}dev.Dispose();}
         }}catch(Exception ex){GuiConsole.WriteLine("USB device discovery: "+ex.Message);}
+        // Some usbser devices are omitted from Win32_SerialPort. Match the PnP COM node too.
+        if(nativeMode.Checked)try{using(var search=new ManagementObjectSearcher("SELECT Name, PNPDeviceID FROM Win32_PnPEntity WHERE Name LIKE '%(COM%'"))using(var results=search.Get()){
+            foreach(ManagementObject dev in results){string name=Convert.ToString(dev["Name"]),pnp=Convert.ToString(dev["PNPDeviceID"]);Match m=Regex.Match(name,@"\((COM[0-9]+)\)$",RegexOptions.IgnoreCase);if(m.Success&&ports.Contains(m.Groups[1].Value,StringComparer.OrdinalIgnoreCase)&&NativeDisplay.IsSillyUsb(pnp))sillyPorts[m.Groups[1].Value]=pnp;dev.Dispose();}
+        }}catch(Exception ex){GuiConsole.WriteLine("Native USB discovery: "+ex.Message);}
         port.Text=nativeMode.Checked&&sillyPorts.Count==1?sillyPorts.Keys.First():ports.Contains(previous,StringComparer.OrdinalIgnoreCase)?previous:esp.Count==1?esp[0]:ports.Length==1?ports[0]:"";
         SyncNative();
         int idx=-1,secondary=-1;Screen[] screens=Screen.AllScreens;
