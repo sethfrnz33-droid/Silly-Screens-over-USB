@@ -1,0 +1,160 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
+
+// Owns one software-enumerated IddCx monitor. Closing the handle removes the monitor.
+// No external display utility, desktop duplication or GDI screen capture is involved.
+public sealed class NativeDisplay : IDisposable {
+    const string HardwareId="SillyScreensDisplay";
+    static Guid InterfaceId=new Guid("484b3f56-56e4-4c36-a58e-3797d74d6bd5");
+    const uint ReadFrame=0x00226000; // CTL_CODE(FILE_DEVICE_UNKNOWN,0x800,METHOD_BUFFERED,FILE_READ_ACCESS)
+    const int Header=24, MaxBytes=1280*768*4;
+    readonly object gate=new object();
+    readonly byte[] wire=new byte[Header+MaxBytes];
+    IntPtr device;
+    SafeFileHandle file;
+    volatile int creationResult=int.MinValue;
+    readonly Created callback;
+    bool disposed;
+    public NativeDisplay(){callback=OnCreated;}
+    public bool CreatedDevice { get { return device!=IntPtr.Zero; } }
+    public int CreationResult { get { return creationResult; } }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct CreateInfo { public uint Size; public IntPtr Instance,HardwareIds,CompatibleIds,Container; public uint Capabilities;public IntPtr Description,Location,Security; }
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate void Created(IntPtr device,int result,IntPtr context,IntPtr instance);
+    [DllImport("swdevice.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern int SwDeviceCreate(string enumerator,string parent,ref CreateInfo info,uint count,IntPtr properties,Created callback,IntPtr context,out IntPtr device);
+    [DllImport("swdevice.dll",ExactSpelling=true)] static extern void SwDeviceClose(IntPtr device);
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,uint revision,out IntPtr security,IntPtr size);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern uint CM_Get_Device_Interface_List_SizeW(out uint size,ref Guid guid,string deviceId,uint flags);
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern uint CM_Get_Device_Interface_ListW(ref Guid guid,string deviceId,[Out] char[] list,uint size,uint flags);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool DeviceIoControl(SafeFileHandle file,uint code,IntPtr input,uint inSize,[Out] byte[] output,uint outSize,out uint returned,IntPtr overlapped);
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropertyKey { public Guid Fmt; public uint Id; }
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern uint CM_Locate_DevNodeW(out uint node,string id,uint flags);
+    [DllImport("cfgmgr32.dll",ExactSpelling=true)]
+    static extern uint CM_Get_Parent(out uint parent,uint child,uint flags);
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern uint CM_Get_DevNode_PropertyW(uint node,ref PropertyKey key,out uint type,[Out] byte[] data,ref uint size,uint flags);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct DisplayDevice {
+        public uint Size;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Description;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Key;
+    }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool EnumDisplayDevices(string name,uint index,ref DisplayDevice data,uint flags);
+    public static bool Elevated(){
+        using(WindowsIdentity id=WindowsIdentity.GetCurrent())return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+    public static bool IsSillyUsb(string id){
+        if(String.IsNullOrEmpty(id)||id.IndexOf("VID_303A",StringComparison.OrdinalIgnoreCase)<0)return false;
+        uint node;if(CM_Locate_DevNodeW(out node,id,0)!=0)return false;
+        var key=new PropertyKey{Fmt=new Guid("540b947e-8b40-45bc-a8a2-6a0b894cbda2"),Id=4};
+        for(int i=0;i<5;i++){
+            byte[] b=new byte[1024];uint size=(uint)b.Length,type;
+            if(CM_Get_DevNode_PropertyW(node,ref key,out type,b,ref size,0)==0&&type==0x12&&size<=b.Length){
+                string desc=Encoding.Unicode.GetString(b,0,(int)size).TrimEnd('\0');
+                if(desc.Equals("Silly Screens USB",StringComparison.OrdinalIgnoreCase)||desc.Equals("Video CDC",StringComparison.OrdinalIgnoreCase))return true;
+            }
+            uint parent;if(CM_Get_Parent(out parent,node,0)!=0)break;node=parent;
+        }
+        return false;
+    }
+    void OnCreated(IntPtr h,int result,IntPtr context,IntPtr instance){creationResult=result;}
+    public void Attach(){
+        if(disposed)throw new ObjectDisposedException("NativeDisplay");
+        if(CreatedDevice)return;
+        if(!Elevated())throw new InvalidOperationException("Native display requires an administrator session for the development driver.");
+        IntPtr inst=IntPtr.Zero,ids=IntPtr.Zero,desc=IntPtr.Zero,security=IntPtr.Zero;
+        try{
+            inst=Marshal.StringToHGlobalUni(HardwareId);ids=Marshal.StringToHGlobalUni(HardwareId+"\0\0");
+            desc=Marshal.StringToHGlobalUni("Silly Screens USB Display");
+            if(!ConvertStringSecurityDescriptorToSecurityDescriptor("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;UD)",1,out security,IntPtr.Zero))throw new Win32Exception();
+            CreateInfo info=new CreateInfo{Size=(uint)Marshal.SizeOf(typeof(CreateInfo)),Instance=inst,HardwareIds=ids,CompatibleIds=ids,Description=desc,Security=security,Capabilities=11};
+            creationResult=int.MinValue;
+            int hr=SwDeviceCreate(HardwareId,@"HTREE\ROOT\0",ref info,0,IntPtr.Zero,callback,IntPtr.Zero,out device);
+            if(hr<0){device=IntPtr.Zero;Marshal.ThrowExceptionForHR(hr);}
+        }finally{if(security!=IntPtr.Zero)LocalFree(security);if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
+    }
+    public static string MonitorName(){
+        for(uint i=0;i<64;i++){
+            DisplayDevice d=new DisplayDevice{Size=(uint)Marshal.SizeOf(typeof(DisplayDevice))};
+            if(!EnumDisplayDevices(null,i,ref d,0))break;
+            if((d.Flags&1)==0)continue;
+            if((d.Description??"").IndexOf("Silly Screens",StringComparison.OrdinalIgnoreCase)>=0||
+               (d.Id??"").IndexOf(HardwareId,StringComparison.OrdinalIgnoreCase)>=0)return d.Name;
+        }
+        return null;
+    }
+    bool OpenInterface(){
+        if(file!=null&&!file.IsInvalid&&!file.IsClosed)return true;
+        Guid guid=InterfaceId;uint size;
+        if(CM_Get_Device_Interface_List_SizeW(out size,ref guid,null,0)!=0||size<2||size>65536)return false;
+        char[] names=new char[size];
+        if(CM_Get_Device_Interface_ListW(ref guid,null,names,size,0)!=0)return false;
+        foreach(string name in new string(names).Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries)){
+            SafeFileHandle f=CreateFile(name,0x80000000,3,IntPtr.Zero,3,0,IntPtr.Zero);
+            if(!f.IsInvalid){file=f;return true;}f.Dispose();
+        }
+        return false;
+    }
+    public static bool ValidFrame(byte[] bytes,int count,out int w,out int h,out int stride){
+        w=h=stride=0;if(bytes==null||count<Header||count>bytes.Length)return false;
+        if(BitConverter.ToUInt32(bytes,0)!=0x31465353||BitConverter.ToUInt32(bytes,4)!=1)return false;
+        uint uw=BitConverter.ToUInt32(bytes,8),uh=BitConverter.ToUInt32(bytes,12),us=BitConverter.ToUInt32(bytes,16);
+        if(uw==0||uw>1280||uh==0||uh>768||us!=uw*4||count!=Header+(long)us*uh)return false;
+        w=(int)uw;h=(int)uh;stride=(int)us;return true;
+    }
+    public Bitmap Capture(){
+        lock(gate){
+            if(disposed||!CreatedDevice||!OpenInterface())return null;
+            uint n;if(!DeviceIoControl(file,ReadFrame,IntPtr.Zero,0,wire,(uint)wire.Length,out n,IntPtr.Zero)){
+                int error=Marshal.GetLastWin32Error();
+                if(error!=21){file.Dispose();file=null;}return null;
+            }
+            int w,h,stride;if(n>int.MaxValue||!ValidFrame(wire,(int)n,out w,out h,out stride))throw new InvalidOperationException("Invalid native display frame.");
+            Bitmap b=new Bitmap(w,h,PixelFormat.Format32bppRgb);
+            try{
+                BitmapData data=b.LockBits(new Rectangle(0,0,w,h),ImageLockMode.WriteOnly,PixelFormat.Format32bppRgb);
+                try{for(int y=0;y<h;y++)Marshal.Copy(wire,Header+y*stride,IntPtr.Add(data.Scan0,y*data.Stride),stride);}
+                finally{b.UnlockBits(data);}
+                return b;
+            }catch{b.Dispose();throw;}
+        }
+    }
+    public void Dispose(){
+        lock(gate){
+            if(disposed)return;disposed=true;
+            if(file!=null){file.Dispose();file=null;}
+            if(device!=IntPtr.Zero){SwDeviceClose(device);device=IntPtr.Zero;}
+        }
+        GC.KeepAlive(callback);
+    }
+    public static void SelfTest(){
+        byte[] b=new byte[24+800*480*4];uint[] fields={0x31465353,1,800,480,3200,7};
+        for(int i=0;i<fields.Length;i++)Buffer.BlockCopy(BitConverter.GetBytes(fields[i]),0,b,i*4,4);
+        int w,h,s;if(!ValidFrame(b,b.Length,out w,out h,out s)||w!=800||h!=480||s!=3200)throw new Exception("native frame validation");
+        if(ValidFrame(b,b.Length-1,out w,out h,out s))throw new Exception("truncated native frame accepted");
+        b[0]=0;if(ValidFrame(b,b.Length,out w,out h,out s))throw new Exception("invalid native magic accepted");
+    }
+}
