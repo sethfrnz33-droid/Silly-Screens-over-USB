@@ -1,0 +1,59 @@
+name: Refresh README demo preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/media/silly-screens-3ds-demo.mp4'
+      - '.github/workflows/demo-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: readme-demo-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Generate looping GIF from the committed recording
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -v error -y -i docs/media/silly-screens-3ds-demo.mp4 \
+            -filter_complex 'fps=18,scale=360:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle' \
+            -an -loop 0 docs/media/silly-screens-3ds-demo.gif
+          test -s docs/media/silly-screens-3ds-demo.gif
+          test "$(wc -c < docs/media/silly-screens-3ds-demo.gif)" -lt 10000000
+      - name: Embed and commit the preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("README.md")
+          text = p.read_text()
+          heading = "## Live Nintendo 3DS demo\n\n"
+          embed = '![Looping Nintendo 3DS streaming demo — reported average 18 FPS](docs/media/silly-screens-3ds-demo.gif)\n\n'
+          if embed not in text:
+              assert text.count(heading) == 1, "Demo heading not found"
+              text = text.replace(heading, heading + embed, 1)
+              text = text.replace("Video is a short demonstration", "The silent looping preview plays directly in this README; the linked MP4 retains the recording audio if present. The clip is a short demonstration", 1)
+              p.write_text(text)
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md docs/media/silly-screens-3ds-demo.gif
+          if git diff --cached --quiet; then
+            echo "Preview already current."
+            exit 0
+          fi
+          git commit -m "Embed looping 3DS demo in README"
+          git push origin HEAD:main
