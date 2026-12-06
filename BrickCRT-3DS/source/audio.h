@@ -10,3 +10,6 @@ bool audio_connected(void);
 unsigned audio_error(void);
 
 unsigned audio_underruns(void);
+
+unsigned audio_gain(void);
+void audio_set_gain(unsigned percent);
