@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
+using System.Threading;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.ServiceProcess;
@@ -21,23 +23,23 @@ public sealed class NativeDisplay : IDisposable {
     readonly byte[] wire=new byte[Header+MaxBytes];
     IntPtr device;
     SafeFileHandle file;
-    volatile int creationResult=int.MinValue;
-    readonly Created callback;
+    IntPtr callbackModule,callbackContext,callbackAddress;
+    const int CallbackContextBytes=1028;
     bool disposed;readonly bool readerOnly;
     public NativeDisplay():this(false){}
-    public NativeDisplay(bool reader){readerOnly=reader;callback=OnCreated;}
+    public NativeDisplay(bool reader){readerOnly=reader;}
     public static bool ServiceRunning(){try{using(var service=new ServiceController("SillyScreensDisplayHost"))return service.Status==ServiceControllerStatus.Running;}catch(InvalidOperationException){return false;}catch(Win32Exception){return false;}}
     public bool CreatedDevice { get { return device!=IntPtr.Zero; } }
-    public int CreationResult { get { return creationResult; } }
+    public int CreationResult { get { lock(gate){if(callbackContext==IntPtr.Zero)return int.MinValue;int result=Marshal.ReadInt32(callbackContext);Thread.MemoryBarrier();return result;} } }
     public string EnumerationParent { get; private set; }
-    public string InstanceId { get; private set; }
+    public string InstanceId { get { lock(gate){return CreationResult==int.MinValue?null:Marshal.PtrToStringUni(IntPtr.Add(callbackContext,4));} } }
 
     [StructLayout(LayoutKind.Sequential)]
     struct CreateInfo { public uint Size; public IntPtr Instance,HardwareIds,CompatibleIds,Container; public uint Capabilities;public IntPtr Description,Location,Security; }
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     delegate void Created(IntPtr device,int result,IntPtr context,IntPtr instance);
     [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
-    static extern int SwDeviceCreate(string enumerator,string parent,ref CreateInfo info,uint count,IntPtr properties,Created callback,IntPtr context,out IntPtr device);
+    static extern int SwDeviceCreate(string enumerator,string parent,ref CreateInfo info,uint count,IntPtr properties,IntPtr callback,IntPtr context,out IntPtr device);
     [DllImport("cfgmgr32.dll",ExactSpelling=true)] static extern void SwDeviceClose(IntPtr device);
     [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,uint revision,out IntPtr security,IntPtr size);
@@ -110,7 +112,36 @@ public sealed class NativeDisplay : IDisposable {
         }
         return false;
     }
-    void OnCreated(IntPtr h,int result,IntPtr context,IntPtr instance){InstanceId=instance==IntPtr.Zero?null:Marshal.PtrToStringUni(instance);creationResult=result;}
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+    static extern IntPtr LoadLibraryExW(string path,IntPtr file,uint flags);
+    [DllImport("kernel32.dll",CharSet=CharSet.Ansi,SetLastError=true,ExactSpelling=true)]
+    static extern IntPtr GetProcAddress(IntPtr module,string name);
+    [DllImport("kernel32.dll",SetLastError=true,ExactSpelling=true)]
+    static extern bool FreeLibrary(IntPtr module);
+    void LoadCallback(){
+        if(callbackModule!=IntPtr.Zero)return;
+        if(IntPtr.Size!=8)throw new PlatformNotSupportedException("Native display requires Windows x64.");
+        string folder=AppDomain.CurrentDomain.BaseDirectory;
+        string path=Path.Combine(folder,"SillyScreensNativeCallback.dll");
+        if(!File.Exists(path))path=Path.Combine(folder,"NativeDisplay","SillyScreensNativeCallback.dll");
+        callbackModule=LoadLibraryExW(path,IntPtr.Zero,0x900);
+        if(callbackModule==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error(),"Loading native callback: "+path);
+        try{
+            callbackAddress=GetProcAddress(callbackModule,"SillyScreensCreated");
+            if(callbackAddress==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error(),"Native callback export missing");
+            callbackContext=Marshal.AllocHGlobal(CallbackContextBytes);
+            ResetCallback();
+        }catch{ReleaseCallback();throw;}
+    }
+    void ResetCallback(){
+        Marshal.Copy(new byte[CallbackContextBytes],0,callbackContext,CallbackContextBytes);
+        Marshal.WriteInt32(callbackContext,int.MinValue);
+    }
+    void ReleaseCallback(){
+        // SwDeviceClose must have returned before the context or module is freed.
+        if(callbackContext!=IntPtr.Zero){Marshal.FreeHGlobal(callbackContext);callbackContext=IntPtr.Zero;}
+        if(callbackModule!=IntPtr.Zero){FreeLibrary(callbackModule);callbackModule=IntPtr.Zero;callbackAddress=IntPtr.Zero;}
+    }
     public void Attach(string parent){
         if(disposed)throw new ObjectDisposedException("NativeDisplay");
         if(readerOnly)throw new InvalidOperationException("Frame reader cannot enumerate a device.");
@@ -122,19 +153,19 @@ public sealed class NativeDisplay : IDisposable {
             desc=Marshal.StringToHGlobalUni("Silly Screens USB Display");
             if(!ConvertStringSecurityDescriptorToSecurityDescriptor("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;UD)",1,out security,IntPtr.Zero))throw new Win32Exception(Marshal.GetLastWin32Error(),"ConvertStringSecurityDescriptorToSecurityDescriptor failed");
             CreateInfo info=new CreateInfo{Size=(uint)Marshal.SizeOf(typeof(CreateInfo)),Instance=inst,HardwareIds=ids,CompatibleIds=ids,Description=desc,Security=security,Capabilities=11};
-            creationResult=int.MinValue;
-            int hr=SwDeviceCreate(HardwareId,parent,ref info,0,IntPtr.Zero,callback,IntPtr.Zero,out device);
+            LoadCallback();ResetCallback();
+            int hr=SwDeviceCreate(HardwareId,parent,ref info,0,IntPtr.Zero,callbackAddress,callbackContext,out device);
             EnumerationParent=parent;
             if(hr==unchecked((int)0x8007007E)){
                 // Microsoft IddSampleApp uses the root parent. Keep USB presence
                 // gating and handle lifetime in the host even in this fallback.
-                device=IntPtr.Zero;creationResult=int.MinValue;
+                device=IntPtr.Zero;ResetCallback();
                 EnumerationParent=@"HTREE\ROOT\0";
-                hr=SwDeviceCreate(HardwareId,EnumerationParent,ref info,0,IntPtr.Zero,callback,IntPtr.Zero,out device);
+                hr=SwDeviceCreate(HardwareId,EnumerationParent,ref info,0,IntPtr.Zero,callbackAddress,callbackContext,out device);
                 if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate USB parent failed 0x8007007E; root parent failed 0x"+hr.ToString("X8"),hr);}
             }
             if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate("+parent+") failed: 0x"+hr.ToString("X8"),hr);}
-        }finally{if(security!=IntPtr.Zero)LocalFree(security);if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
+        }catch{if(device!=IntPtr.Zero){SwDeviceClose(device);device=IntPtr.Zero;}ReleaseCallback();throw;}finally{if(security!=IntPtr.Zero)LocalFree(security);if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
     }
     public static string MonitorName(){
         for(uint i=0;i<64;i++){
@@ -190,10 +221,23 @@ public sealed class NativeDisplay : IDisposable {
             if(disposed)return;disposed=true;
             if(file!=null){file.Dispose();file=null;}
             if(device!=IntPtr.Zero){SwDeviceClose(device);device=IntPtr.Zero;}
+            ReleaseCallback();
         }
-        GC.KeepAlive(callback);
     }
     public static void SelfTest(){
+        using(var owner=new NativeDisplay()){
+            owner.LoadCallback();
+            var invoke=(Created)Marshal.GetDelegateForFunctionPointer(owner.callbackAddress,typeof(Created));
+            foreach(int n in new[]{0,1,200,511,512,700}){
+                owner.ResetCallback();string id=new string('X',n);
+                IntPtr p=Marshal.StringToHGlobalUni(id);
+                try{invoke(IntPtr.Zero,unchecked((int)0x8007007E),owner.callbackContext,p);
+                    if(owner.CreationResult!=unchecked((int)0x8007007E)||owner.InstanceId!=id.Substring(0,Math.Min(n,511)))throw new Exception("Native callback ABI test failed");
+                }finally{Marshal.FreeHGlobal(p);}
+            }
+            owner.ResetCallback();invoke(IntPtr.Zero,0,owner.callbackContext,IntPtr.Zero);
+            if(owner.CreationResult!=0||owner.InstanceId!="")throw new Exception("Native callback null instance test failed");
+        }
         foreach(Size mode in new[]{new Size(1,1),new Size(640,480),new Size(800,480),new Size(1024,768),new Size(1280,768)}){
             byte[] b=new byte[Header+mode.Width*mode.Height*4];
             uint[] fields={0x31465353,1,(uint)mode.Width,(uint)mode.Height,(uint)mode.Width*4,7};
