@@ -19,7 +19,10 @@ public static class BrickCapture {
   public static bool Handheld=false,HandheldOnly=false;
   public static int HandheldFps=60,HandheldQuality=65,HandheldBudgetKbps=3000;
   public static bool AllowHandheldMouse=false,HandheldAudio=false,HandheldHid=false;
-  public static volatile bool AllowDrawing=true;
+  public static volatile bool AllowDrawing=true,AllowDualHotkey=false;
+  public static volatile int DualToggleCounter=0;
+  static int lastDualToken=-1;static long lastDualAt=0;
+  public static Func<Bitmap> BottomFrameSource=null;
   public static volatile int TrackpadX=100,TrackpadY=100,MasterVolume=100;
   static readonly object drawingGate=new object();static Rectangle drawingSource,drawingTarget;static int drawingW,drawingH;
   static volatile bool dsAudioOnline=false;
@@ -383,8 +386,13 @@ public static class BrickCapture {
     point=new Point(source.Left+Clamp((int)((px-target.Left)*source.Width/target.Width),0,source.Width-1),source.Top+Clamp((int)((py-target.Top)*source.Height/target.Height),0,source.Height-1));return true;
   }
   static void MouseRecord(uint value){
-    if(!AllowHandheldMouse||!dsConnected){ReleaseMouse();return;}
     int flags=(int)((value>>16)&255);
+    if(flags==0x40){
+      int token=(int)(value&255);
+      if(dsConnected&&AllowDualHotkey&&token!=0&&((value>>8)&255)==0&&(token!=lastDualToken||NowMs()-lastDualAt>2000)){lastDualToken=token;lastDualAt=NowMs();Interlocked.Increment(ref DualToggleCounter);}
+      return;
+    }
+    if(!AllowHandheldMouse||!dsConnected){ReleaseMouse();return;}
     if((flags&0xfc)==0x80){
       if(!AllowDrawing||(flags&1)==0){ReleaseMouse();return;}
       int x=(int)(value&255)|((flags&2)<<7),y=(int)((value>>8)&255);Point point;
@@ -434,7 +442,7 @@ public static class BrickCapture {
       case (byte)'Y': crtQueued=value;return true;
       case (byte)'Z': crtQueuePeak=value;return true;
       case (byte)'r': s3Reset=value;return true;
-      case (byte)'D': if(dsConnected!=(value!=0))Console.WriteLine("3DS TCP {0}",value!=0?"CONNECTED":"DISCONNECTED");dsConnected=value!=0;if(!dsConnected)ReleaseMouse();return true;
+      case (byte)'D': if(dsConnected!=(value!=0)){lastDualToken=-1;lastDualAt=0;}if(dsConnected!=(value!=0))Console.WriteLine("3DS TCP {0}",value!=0?"CONNECTED":"DISCONNECTED");dsConnected=value!=0;if(!dsConnected)ReleaseMouse();return true;
       case (byte)'d': dsDiag=true;dsDiagAt=NowMs();uint st=value&255,sta=(value>>8)&255,fail=(value>>16)&255;if(st!=dsStage||sta!=dsStations||fail!=dsFailure)Console.WriteLine("3DS stage: {0} | AP stations {1} | last failure {2}",DsName(DsStages,st),sta,DsName(DsFailures,fail));dsStage=st;dsStations=sta;dsFailure=fail;return true;
       case (byte)'e': dsErr=unchecked((int)value);return true;
       case (byte)'p': dsPeer=value;return true;
@@ -594,7 +602,9 @@ public static class BrickCapture {
       int W=HandheldWidth==200||HandheldWidth==240||HandheldWidth==280||HandheldWidth==320?HandheldWidth:400,H=W*3/5;
       using(var full=new Bitmap(b.Width,b.Height,PixelFormat.Format32bppRgb))using(var fg=Graphics.FromImage(full))
       using(var image=new Bitmap(W,H,PixelFormat.Format32bppRgb))using(var g=Graphics.FromImage(image))
-      using(var rotated=new Bitmap(H,W,PixelFormat.Format32bppRgb))using(var rg=Graphics.FromImage(rotated)){
+      using(var rotated=new Bitmap(H,W,PixelFormat.Format32bppRgb))using(var rg=Graphics.FromImage(rotated))
+      using(var dualImage=new Bitmap(W+H*4/3,H,PixelFormat.Format32bppRgb))using(var dg=Graphics.FromImage(dualImage))
+      using(var dualRotated=new Bitmap(H,W+H*4/3,PixelFormat.Format32bppRgb))using(var drg=Graphics.FromImage(dualRotated)){
         g.CompositingMode=CompositingMode.SourceCopy;g.InterpolationMode=InterpolationMode.Bilinear;
         Rectangle basis=new Rectangle(0,0,W,H);if(!stretch){double scale=Math.Min((double)W/b.Width,(double)H/b.Height);int w=(int)Math.Round(b.Width*scale),h=(int)Math.Round(b.Height*scale);basis=new Rectangle((W-w)/2,(H-h)/2,w,h);}
         byte[] pixels=new byte[W*H*4];
@@ -606,8 +616,23 @@ public static class BrickCapture {
           lock(drawingGate){drawingSource=b;drawingTarget=target;drawingW=W;drawingH=H;}
           if(ShowCursor){var bd=image.LockBits(new Rectangle(0,0,W,H),ImageLockMode.ReadWrite,PixelFormat.Format32bppRgb);try{for(int y=0;y<H;y++)Marshal.Copy(IntPtr.Add(bd.Scan0,y*bd.Stride),pixels,y*W*4,W*4);DrawCursor(pixels,b,target,W,H);for(int y=0;y<H;y++)Marshal.Copy(pixels,y*W*4,IntPtr.Add(bd.Scan0,y*bd.Stride),W*4);}finally{image.UnlockBits(bd);}}
           rg.CompositingMode=CompositingMode.SourceCopy;rg.InterpolationMode=InterpolationMode.NearestNeighbor;
-          rg.DrawImage(image,new Point[]{new Point(H,0),new Point(H,W),new Point(0,0)},new Rectangle(0,0,W,H),GraphicsUnit.Pixel);
-          int usedQuality;byte[] jpg=EncodeJpeg(rotated,codec,quality,out usedQuality);dsActualQuality=usedQuality;
+          Bitmap encodeImage=rotated;bool dual=false;
+          Func<Bitmap> bottom=BottomFrameSource;
+          if(bottom!=null){using(Bitmap lower=bottom()){
+            if(lower!=null){
+              int bw=H*4/3;dg.CompositingMode=CompositingMode.SourceCopy;dg.InterpolationMode=InterpolationMode.Bilinear;dg.Clear(Color.Black);
+              dg.DrawImageUnscaled(image,0,0);
+              double scale=Math.Min((double)bw/lower.Width,(double)H/lower.Height);
+              int lw=Math.Max(1,(int)Math.Round(lower.Width*scale)),lh=Math.Max(1,(int)Math.Round(lower.Height*scale));
+              Rectangle dest=new Rectangle(W+(bw-lw)/2,(H-lh)/2,lw,lh);
+              dg.DrawImage(lower,dest,new Rectangle(0,0,lower.Width,lower.Height),GraphicsUnit.Pixel);
+              drg.CompositingMode=CompositingMode.SourceCopy;drg.InterpolationMode=InterpolationMode.NearestNeighbor;
+              drg.DrawImage(dualImage,new Point[]{new Point(H,0),new Point(H,W+bw),new Point(0,0)},new Rectangle(0,0,W+bw,H),GraphicsUnit.Pixel);
+              encodeImage=dualRotated;dual=true;
+            }
+          }}
+          if(!dual)rg.DrawImage(image,new Point[]{new Point(H,0),new Point(H,W),new Point(0,0)},new Rectangle(0,0,W,H),GraphicsUnit.Pixel);
+          int usedQuality;byte[] jpg=EncodeJpeg(encodeImage,codec,quality,out usedQuality);dsActualQuality=usedQuality;
           Interlocked.Increment(ref dsCaptured);
           if(jpg==null){Interlocked.Increment(ref dsSkipped);quality=15;}
           else{dsJpegSize=jpg.Length;quality=usedQuality;if(jpg.Length>budget)quality=Math.Max(15,quality-Math.Max(1,Math.Min(12,(jpg.Length-budget)*15/budget)));else if(jpg.Length<budget*8/10)quality=Math.Min(HandheldQuality,quality+1);}
@@ -634,7 +659,7 @@ public static class BrickCapture {
     var latest=new Latest();
     var worker=new Thread(delegate(){try{Capture(latest,monitor,stretch);}catch(Exception e){lock(latest.Gate){latest.Error=e;}latest.Ready.Set();}});
     worker.IsBackground=true;if(!HandheldOnly)worker.Start();
-    ReleaseMouse();mouseAt=0;mouseRemainderX=mouseRemainderY=0;lock(drawingGate){drawingW=drawingH=0;}dsLastUpload=0;dsAudioOnline=false;dsConnected=false;dsSeq=dsPending=dsCredit=dsUsedCredit=0;dsObservedFps=30;psramFlags=clientTiming=sendTiming=0;creditKnown=memKnown=false;psramKiB=psramTotalKiB=crtQueued=crtQueuePeak=s3Reset=0;dsBytes=dsUploaded=0;dsDiag=false;dsDiagAt=0;dsStage=dsStations=dsFailure=dsPeer=dsRequests=dsReceived=dsPublished=dsDelivered=dsDecoded=dsBad=dsLastSeq=0;dsErr=0;netFlags=netLeases=netIP=netDNS=netHTTP=0;dsCaptured=dsSkipped=0;dsJpegSize=0;
+    ReleaseMouse();mouseAt=0;mouseRemainderX=mouseRemainderY=0;lastDualToken=-1;lastDualAt=0;lock(drawingGate){drawingW=drawingH=0;}dsLastUpload=0;dsAudioOnline=false;dsConnected=false;dsSeq=dsPending=dsCredit=dsUsedCredit=0;dsObservedFps=30;psramFlags=clientTiming=sendTiming=0;creditKnown=memKnown=false;psramKiB=psramTotalKiB=crtQueued=crtQueuePeak=s3Reset=0;dsBytes=dsUploaded=0;dsDiag=false;dsDiagAt=0;dsStage=dsStations=dsFailure=dsPeer=dsRequests=dsReceived=dsPublished=dsDelivered=dsDecoded=dsBad=dsLastSeq=0;dsErr=0;netFlags=netLeases=netIP=netDNS=netHTTP=0;dsCaptured=dsSkipped=0;dsJpegSize=0;
     HandheldLatest handheld=null;Thread dsWorker=null;
     if(Handheld||HandheldOnly){handheld=new HandheldLatest();dsWorker=new Thread(delegate(){CaptureHandheld(handheld,monitor,stretch);});dsWorker.IsBackground=true;dsWorker.Start();}
     Wasapi54 audio=null;Thread audioWorker=null;
