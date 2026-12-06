@@ -1,0 +1,20 @@
+name: Handheld host regression
+on:
+  push:
+    paths:
+      - 'S3_USB_Bridge/**'
+      - 'BrickCRT-3DS/**'
+      - 'tests/**'
+      - '.github/workflows/handheld-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libjpeg-dev
+      - run: cc -std=c11 -O2 tests/test_jpeg.c BrickCRT-3DS/source/video.c -ljpeg -o /tmp/test_jpeg && /tmp/test_jpeg
+      - run: g++ -std=c++17 -O2 -pthread -Itests/posix_mock tests/test_handheld_live.cpp -o /tmp/test_handheld_live && /tmp/test_handheld_live
+      - run: g++ -std=c++17 -O2 -pthread -DBRICK_TEST_NO_PSRAM -Itests/posix_mock tests/test_handheld_live.cpp -o /tmp/test_handheld_no_psram && /tmp/test_handheld_no_psram

@@ -85,7 +85,9 @@ public static class EngineLoader {
 public sealed class MainWindow : Form {
     readonly string folder = AppDomain.CurrentDomain.BaseDirectory;
     readonly string prefs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SillyScreens","settings.txt");
-    readonly ComboBox port = new ComboBox(), monitor = new ComboBox(), mode = new ComboBox();
+    readonly ComboBox port = new ComboBox(), monitor = new ComboBox(), mode = new ComboBox(), dsResolution = new ComboBox();
+    readonly Button displayModes = new Button();
+    bool devicesDirty; int deviceRefreshAt;
     readonly NumericUpDown crtFps = new NumericUpDown(), dsFps = new NumericUpDown(), quality = new NumericUpDown(), budget = new NumericUpDown();
     readonly CheckBox cursor = new CheckBox(), stretch = new CheckBox();
     readonly Button start = new Button(), stop = new Button(), refresh = new Button(), copy = new Button(), clear = new Button();
@@ -101,14 +103,14 @@ public sealed class MainWindow : Form {
     string crtValue = "--", dsValue = "--";
     public MainWindow() {
         Text = "Silly Screens"; StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1020,740); MinimumSize = new Size(940,660);
+        ClientSize = new Size(1120,780); MinimumSize = new Size(1050,690);
         Font = new Font("Segoe UI",9F); AutoScaleMode = AutoScaleMode.Font;
         BackColor = Color.FromArgb(24,26,30); ForeColor = Color.FromArgb(235,238,242);
         LoadPrefs();
         var layout = new TableLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(18), ColumnCount=1, RowCount=6 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,78));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,78));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,108));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,138));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,68));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
@@ -124,13 +126,15 @@ public sealed class MainWindow : Form {
         mode.SelectedIndex=ClampInt(Read("mode","0"),0,2,0);
         AddField(config,"USB port",port);AddField(config,"Source monitor",monitor);AddField(config,"Output",mode);
         StyleButton(refresh,"Refresh",90);refresh.Click+=delegate { RefreshDevices(); };config.Controls.Add(refresh);
+        StyleButton(displayModes,"Resolution...",112);displayModes.Click+=delegate { ChangeSourceResolution(); };config.Controls.Add(displayModes);
         layout.Controls.Add(config,0,1);
-        var settings = Row();
+        var settings = Row(); settings.WrapContents=true;
+        ConfigureCombo(dsResolution,110,false);dsResolution.Items.AddRange(new object[]{"400 x 240","320 x 192","200 x 120"});dsResolution.SelectedIndex=ClampInt(Read("dsResolution","0"),0,2,0);
         Number(crtFps,1,120,ClampInt(Read("crt","31"),1,120,31),70);
         Number(dsFps,1,60,ClampInt(Read("ds","60"),1,60,60),70);
         Number(quality,15,95,ClampInt(Read("quality","65"),15,95,65),70);
         Number(budget,500,10000,ClampInt(Read("budget","3000"),500,10000,3000),86);
-        AddField(settings,"CRT FPS",crtFps);AddField(settings,"3DS FPS",dsFps);AddField(settings,"JPEG quality",quality);AddField(settings,"3DS kbps",budget);
+        AddField(settings,"3DS render",dsResolution);AddField(settings,"CRT FPS",crtFps);AddField(settings,"3DS FPS",dsFps);AddField(settings,"JPEG quality",quality);AddField(settings,"3DS kbps",budget);
         cursor.Text="Cursor";cursor.Checked=Read("cursor","1")=="1";cursor.AutoSize=true;cursor.Margin=new Padding(8,26,8,0);
         stretch.Text="Stretch";stretch.Checked=Read("stretch","0")=="1";stretch.AutoSize=true;stretch.Margin=new Padding(0,26,8,0);
         settings.Controls.Add(cursor);settings.Controls.Add(stretch);
@@ -157,8 +161,8 @@ public sealed class MainWindow : Form {
         StyleButton(clear,"Clear",70);clear.Margin=new Padding(2);clear.Click+=delegate { log.Clear(); };bar.Controls.Add(clear);details.Controls.Add(bar,0,0);
         log.Multiline=true;log.ReadOnly=true;log.Dock=DockStyle.Fill;log.WordWrap=false;log.ScrollBars=ScrollBars.Both;log.BackColor=Color.FromArgb(17,19,22);log.ForeColor=Color.FromArgb(204,211,220);log.Font=new Font("Consolas",9F);log.BorderStyle=BorderStyle.FixedSingle;
         details.Controls.Add(log,0,1);layout.Controls.Add(details,0,5);
-        locked.AddRange(new Control[]{port,monitor,mode,refresh,crtFps,dsFps,quality,budget,cursor,stretch});
-        RefreshDevices();timer.Interval=150;timer.Tick+=delegate{ DrainLog(); };timer.Start();
+        locked.AddRange(new Control[]{port,monitor,mode,refresh,displayModes,dsResolution,crtFps,dsFps,quality,budget,cursor,stretch});
+        RefreshDevices();timer.Interval=150;timer.Tick+=delegate{ DrainLog(); if(devicesDirty&&(worker==null||!worker.IsAlive)&&unchecked(Environment.TickCount-deviceRefreshAt)>=0){devicesDirty=false;RefreshDevices();} };timer.Start();
         FormClosing+=delegate(object sender,FormClosingEventArgs e){SavePrefs();if(worker!=null&&worker.IsAlive){closePending=true;e.Cancel=true;RequestStop();}};
     }
     static FlowLayoutPanel Row(){return new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};}
@@ -180,7 +184,7 @@ public sealed class MainWindow : Form {
     void SavePrefs(){try{
         Directory.CreateDirectory(Path.GetDirectoryName(prefs));
         string device=monitor.SelectedIndex>=0&&monitor.SelectedIndex<monitorNames.Count?monitorNames[monitor.SelectedIndex]:"";
-        File.WriteAllLines(prefs,new[]{"port="+port.Text,"monitor="+device,"mode="+mode.SelectedIndex,"crt="+crtFps.Value,"ds="+dsFps.Value,"quality="+quality.Value,"budget="+budget.Value,"cursor="+(cursor.Checked?"1":"0"),"stretch="+(stretch.Checked?"1":"0")});
+        File.WriteAllLines(prefs,new[]{"port="+port.Text,"monitor="+device,"mode="+mode.SelectedIndex,"crt="+crtFps.Value,"ds="+dsFps.Value,"dsResolution="+dsResolution.SelectedIndex,"quality="+quality.Value,"budget="+budget.Value,"cursor="+(cursor.Checked?"1":"0"),"stretch="+(stretch.Checked?"1":"0")});
     }catch(IOException){}catch(UnauthorizedAccessException){}}
     void RefreshDevices(){
         string previous=port.Text; if(string.IsNullOrEmpty(previous))previous=Read("port","");
@@ -196,10 +200,12 @@ public sealed class MainWindow : Form {
         for(int i=0;i<screens.Length;i++){Screen s=screens[i];monitorNames.Add(s.DeviceName);monitor.Items.Add(string.Format("{0}   {1} x {2}   {3}",s.DeviceName,s.Bounds.Width,s.Bounds.Height,s.Primary?"Primary":"Secondary"));if(s.DeviceName==selected)idx=i;if(!s.Primary&&secondary<0)secondary=i;}
         if(screens.Length>0)monitor.SelectedIndex=idx>=0?idx:secondary>=0?secondary:0;
     }
+    protected override void WndProc(ref Message m){base.WndProc(ref m);if(m.Msg==0x219||m.Msg==0x7E){devicesDirty=true;deviceRefreshAt=unchecked(Environment.TickCount+700);}}
+    void ChangeSourceResolution(){if(monitor.SelectedIndex<0)return;string name=monitorNames[monitor.SelectedIndex];try{DisplayResolution.Show(this,name);RefreshDevices();}catch(Exception e){MessageBox.Show(this,e.Message,"Display resolution",MessageBoxButtons.OK,MessageBoxIcon.Warning);}}
     void StartStream(){
         if(worker!=null&&worker.IsAlive)return;
         string com=port.Text.Trim().ToUpperInvariant();if(!Regex.IsMatch(com,@"^COM[0-9]+$")||monitor.SelectedIndex<0){status.Text="Select USB port and monitor";return;}
-        int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked;
+        int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,renderWidth=dsResolution.SelectedIndex==2?200:dsResolution.SelectedIndex==1?320:400,cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked;
         SavePrefs();GuiConsole.Reset();crtRate.Text="CRT: -- FPS";dsRate.Text="3DS: -- FPS";link.Text="Connection: opening USB";memory.Text="S3 memory: --";timing.Text="Timing: --";path.Text="Frames: --";geometry.Text="View: waiting for settings";status.Text="Starting";
         foreach(Control c in locked)c.Enabled=false;start.Enabled=false;stop.Enabled=true;controls.Enabled=true;
         worker=new Thread(delegate(){
@@ -209,7 +215,7 @@ public sealed class MainWindow : Form {
                 if(GuiConsole.Stopping)return;
                 t.GetMethod("DPI").Invoke(null,null);
                 EngineLoader.Set(t,"Handheld",modeIndex!=1);EngineLoader.Set(t,"HandheldOnly",modeIndex==0);
-                EngineLoader.Set(t,"HandheldFps",df);EngineLoader.Set(t,"HandheldQuality",q);EngineLoader.Set(t,"HandheldBudgetKbps",kbps);
+                EngineLoader.Set(t,"HandheldWidth",renderWidth);EngineLoader.Set(t,"HandheldFps",df);EngineLoader.Set(t,"HandheldQuality",q);EngineLoader.Set(t,"HandheldBudgetKbps",kbps);
                 EngineLoader.Set(t,"ColorTest",false);EngineLoader.Set(t,"LegacyCapture",false);EngineLoader.Set(t,"ShowCursor",cur);EngineLoader.Set(t,"Window",2);EngineLoader.Set(t,"UseLaunchCaptureSettings",true);
                 t.GetMethod("RunBridge").Invoke(null,new object[]{com,0xFAF84D98u,monitorIndex,cf,st});
             }catch(Exception ex){Exception inner=ex is TargetInvocationException&&ex.InnerException!=null?ex.InnerException:ex;GuiConsole.WriteLine("ERROR: "+inner);}
@@ -248,6 +254,63 @@ public static class SillyScreensProgram {
             if(!created){MessageBox.Show("Silly Screens is already running.","Silly Screens");return 1;}
             try{SetProcessDPIAware();}catch{} Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainWindow());return 0;
+        }
+    }
+}
+
+
+// Windows' own display mode enumeration; no invented unsupported resolutions.
+public static class DisplayResolution {
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential,CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    struct DevMode {
+        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr,SizeConst=32)] public string device;
+        public short spec,driver,size,extra; public int fields;
+        public int x,y,orientation,fixedOutput;
+        public short color,duplex,yResolution,ttOption,collate;
+        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr,SizeConst=32)] public string form;
+        public short logPixels;
+        public int bits,width,height,flags,frequency,icmMethod,icmIntent,mediaType,ditherType,reserved1,reserved2,panningWidth,panningHeight;
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern bool EnumDisplaySettings(string device,int index,ref DevMode mode);
+    [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int ChangeDisplaySettingsEx(string device,ref DevMode mode,IntPtr hwnd,uint flags,IntPtr param);
+    static DevMode NewMode(){var d=new DevMode();d.size=(short)System.Runtime.InteropServices.Marshal.SizeOf(typeof(DevMode));return d;}
+    static int Apply(string name,DevMode mode,uint flags){return ChangeDisplaySettingsEx(name,ref mode,IntPtr.Zero,flags,IntPtr.Zero);}
+    static string Describe(DevMode d){return d.width+" x "+d.height+"  @ "+d.frequency+" Hz";}
+    public static void Show(Form owner,string device){
+        DevMode original=NewMode();if(!EnumDisplaySettings(device,-1,ref original))throw new Exception("Cannot read current display mode.");
+        var modes=new List<DevMode>();var names=new HashSet<string>();
+        for(int i=0;i<4096;i++){DevMode d=NewMode();if(!EnumDisplaySettings(device,i,ref d))break;
+            if(d.bits!=original.bits||d.width<1||d.height<1||d.orientation!=original.orientation)continue;
+            if(names.Add(Describe(d)))modes.Add(d);
+        }
+        modes.Sort(delegate(DevMode a,DevMode b){int c=a.width.CompareTo(b.width);if(c!=0)return c;c=a.height.CompareTo(b.height);return c!=0?c:a.frequency.CompareTo(b.frequency);});
+        if(modes.Count==0)throw new Exception("No compatible display modes reported by Windows.");
+        using(var f=new Form{Text="Source display resolution",StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,ClientSize=new Size(380,155),MaximizeBox=false,MinimizeBox=false}){
+            var label=new Label{Text=device+" — current "+Describe(original),AutoSize=true,Left=12,Top=15};f.Controls.Add(label);
+            var list=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Left=12,Top=45,Width=354};f.Controls.Add(list);
+            foreach(var d in modes)list.Items.Add(Describe(d));list.SelectedIndex=Math.Max(0,modes.FindIndex(d=>Describe(d)==Describe(original)));
+            var ok=new Button{Text="Apply",DialogResult=DialogResult.OK,Left=202,Top=100,Width=78};var cancel=new Button{Text="Cancel",DialogResult=DialogResult.Cancel,Left=288,Top=100,Width=78};
+            f.Controls.Add(ok);f.Controls.Add(cancel);f.AcceptButton=ok;f.CancelButton=cancel;
+            if(f.ShowDialog(owner)!=DialogResult.OK)return;
+            DevMode next=modes[list.SelectedIndex];if(Describe(next)==Describe(original))return;
+            // Only change resolution/refresh/color depth; preserve orientation and desktop placement.
+            next.fields=0x00040000|0x00080000|0x00100000|0x00400000;original.fields=next.fields;
+            if(Apply(device,next,2)!=0)throw new Exception("Windows rejected this display mode (CDS_TEST).");
+            if(Apply(device,next,0)!=0)throw new Exception("Windows could not apply this display mode.");
+            bool keep=false;
+            try{
+                using(var confirm=new Form{Text="Confirm resolution",StartPosition=FormStartPosition.CenterScreen,TopMost=true,FormBorderStyle=FormBorderStyle.FixedDialog,ClientSize=new Size(330,115),MaximizeBox=false,MinimizeBox=false})
+                using(var timer=new System.Windows.Forms.Timer{Interval=1000}){
+                    int left=15;var prompt=new Label{Text="Keep this resolution? Reverting in 15 s.",Left=12,Top=15,AutoSize=true};
+                    var yes=new Button{Text="Keep",DialogResult=DialogResult.OK,Left=150,Top=62,Width=78};var no=new Button{Text="Revert",DialogResult=DialogResult.Cancel,Left=236,Top=62,Width=78};
+                    confirm.Controls.Add(prompt);confirm.Controls.Add(yes);confirm.Controls.Add(no);confirm.AcceptButton=yes;confirm.CancelButton=no;
+                    timer.Tick+=delegate{if(--left<=0){confirm.DialogResult=DialogResult.Cancel;confirm.Close();}else prompt.Text="Keep this resolution? Reverting in "+left+" s.";};
+                    timer.Start();keep=confirm.ShowDialog()==DialogResult.OK;timer.Stop();
+                }
+                if(keep&&Apply(device,next,1)!=0){keep=false;throw new Exception("Could not save the display mode.");}
+            }finally{if(!keep)Apply(device,original,0);}
         }
     }
 }

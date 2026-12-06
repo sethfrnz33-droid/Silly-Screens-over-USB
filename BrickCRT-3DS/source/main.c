@@ -19,6 +19,7 @@
 #define SERVER "192.168.83.1"
 #define PORT 4778
 static uint8_t jpeg[MAX_JPEG];
+static bool gaming=true;
 static uint8_t header[12];static int fd=-1;
 static struct sockaddr_in serverAddr;
 static int initialConnectError=0,confirmError=0;static short connectEvents=0;
@@ -54,12 +55,12 @@ static void tick(void){
   state=REQUEST;last=now();reconnects++;strcpy(status,"Connected; requesting frame");
  }
  if(state==RESULT_ACK){
-  // One write for result and measured timings; server independently streams up to 3 frames.
+  // Game mode allows one outstanding frame; Video mode allows three.
   int n=send(fd,resultAck+ackOffset,sizeof(resultAck)-ackOffset,0);
   if(n>0){ackOffset+=(unsigned)n;last=now();if(ackOffset<sizeof(resultAck))return;ackOffset=0;requestAt=last;state=HEADER;used=0;strcpy(status,"Waiting for streamed JPEG");}
   else{if(n==0||(n<0&&!again()))failSocket("send result/request failed",n<0?errno:0);return;}
  }
- if(state==REQUEST){uint8_t cmd='P';int n=send(fd,&cmd,1,0);if(n==1){requested++;state=HEADER;used=0;last=requestAt=now();strcpy(status,"Waiting for streamed JPEG");}else{if(n==0||(n<0&&!again()))failSocket("send P failed",n<0?errno:0);return;}}
+ if(state==REQUEST){uint8_t cmd=gaming?'L':'P';int n=send(fd,&cmd,1,0);if(n==1){requested++;state=HEADER;used=0;last=requestAt=now();strcpy(status,"Waiting for streamed JPEG");}else{if(n==0||(n<0&&!again()))failSocket("send stream start failed",n<0?errno:0);return;}}
  // Bounded by a single complete frame, no waiting in the UI/render loop.
  for(unsigned reads=0;reads<64;reads++){
   uint8_t *dest=state==HEADER?header:jpeg;size_t length=state==HEADER?sizeof(header):expected;
@@ -84,10 +85,11 @@ int main(void){
  uint64_t report=now()-1000;bool paused=false;
  while(aptMainLoop()){
   hidScanInput();uint32_t keys=hidKeysDown();if(keys&KEY_START)break;
+  if(keys&KEY_X){gaming=!gaming;paused=false;disconnect("Mode changed; reconnecting");retry=0;}
   if(keys&KEY_A){paused=false;disconnect("Reconnecting");retry=0;}
   if(keys&KEY_B){paused=!paused;if(paused)disconnect("Paused");else{retry=0;strcpy(status,"Resuming");}}
   if(!paused)tick();
-  uint64_t t=now();if(t-report>=1000){double sec=(t-report)/1000.0;consoleClear();struct in_addr ip;ip.s_addr=(uint32_t)gethostid();const char *local=inet_ntoa(ip);printf("SILLY SCREENS R53 / PUSH 400x240 RGB24\nWi-Fi bars %u/3 | IP %s\nServer %s:%d\n%s\nLast: %s\nerrno %d | start %d | check %d\nPoll 0x%X | checks %u\nConnections %u | stream starts %u\nHeaders %u | complete JPEG %u\nPayload %u/%u bytes\nFrame %lu | decode errors %u\nDisplay %.1f FPS | %.2f Mbps\n\nA reconnect | B pause | START exit\n",(unsigned)osGetWifiStrength(),local?local:"unknown",SERVER,PORT,status,lastFailure,lastError,initialConnectError,confirmError,(unsigned)connectEvents,confirmAttempts,reconnects,requested,headers,complete,(unsigned)used,(unsigned)expected,(unsigned long)seq,bad,frames/sec,bytes*8.0/sec/1000000.0);printf("Avg ms: net %.1f (head %.1f/body %.1f)\nDecode %.1f | display %.1f\n",netMs/(double)(timed?timed:1),headerMs/(double)(timed?timed:1),bodyMs/(double)(timed?timed:1),decodeMs/(double)(timed?timed:1),displayMs/(double)(timed?timed:1));frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;report=t;gfxFlushBuffers();}
+  uint64_t t=now();if(t-report>=1000){double sec=(t-report)/1000.0;consoleClear();struct in_addr ip;ip.s_addr=(uint32_t)gethostid();const char *local=inet_ntoa(ip);printf("SILLY SCREENS R54 / %s 400x240\nWi-Fi bars %u/3 | IP %s\nServer %s:%d\n%s\nLast: %s\nerrno %d | start %d | check %d\nPoll 0x%X | checks %u\nConnections %u | stream starts %u\nHeaders %u | complete JPEG %u\nPayload %u/%u bytes\nFrame %lu | decode errors %u\nDisplay %.1f FPS | %.2f Mbps\n\nA reconnect | B pause | X mode | START exit\n",gaming?"GAME":"VIDEO",(unsigned)osGetWifiStrength(),local?local:"unknown",SERVER,PORT,status,lastFailure,lastError,initialConnectError,confirmError,(unsigned)connectEvents,confirmAttempts,reconnects,requested,headers,complete,(unsigned)used,(unsigned)expected,(unsigned long)seq,bad,frames/sec,bytes*8.0/sec/1000000.0);printf("Avg ms: net %.1f (head %.1f/body %.1f)\nDecode %.1f | display %.1f\n",netMs/(double)(timed?timed:1),headerMs/(double)(timed?timed:1),bodyMs/(double)(timed?timed:1),decodeMs/(double)(timed?timed:1),displayMs/(double)(timed?timed:1));frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;report=t;gfxFlushBuffers();}
   // Poll networking independently of the 60 Hz display refresh.
   svcSleepThread(500000LL);
  }

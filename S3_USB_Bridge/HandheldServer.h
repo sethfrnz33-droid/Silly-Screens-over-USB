@@ -36,6 +36,8 @@ static std::atomic<bool> enabled{false};
 static std::atomic<uint32_t> generation{0};
 static bool started=false;
 static bool externalBuffers=false;
+// Protected by mailbox lock; low-latency sessions replenish on publish, not acquire.
+static bool lowLatency=false;
 static uint32_t inputSize=0,inputUsed=0;
 static bool sendExact(int fd,const uint8_t*p,size_t n,uint32_t epoch){
  uint32_t start=millis();while(n&&enabled.load()&&generation.load()==epoch&&millis()-start<1500){
@@ -61,9 +63,9 @@ static void serve(void*){
    if(fcntl(client,F_SETFL,O_NONBLOCK)<0){recordFailure(SOCKET_FAIL,errno);close(client);continue;}
    setsockopt(client,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof(yes));peerIP.store(ntohl(peer.sin_addr.s_addr));
    failure.store(NONE);lastErr.store(0);clientTiming.store(0);sendTiming.store(0);
-   connected.store(true);credit.fetch_add(1);stage.store(CONNECTED);uint32_t last=millis();bool request=false,awaitResult=false,push=false;unsigned outstanding=0;
+   xSemaphoreTake(lock,portMAX_DELAY);lowLatency=false;mailbox.clear();connected.store(true);credit.fetch_add(1);xSemaphoreGive(lock);stage.store(CONNECTED);uint32_t last=millis();bool request=false,awaitResult=false,push=false;unsigned outstanding=0;
    uint8_t timing[4];unsigned timingUsed=0;bool timingPending=false;
-   constexpr unsigned PUSH_WINDOW=3; // bounded frames awaiting render results
+   unsigned pushWindow=3; // P: throughput; L: one outstanding display result
    while(enabled.load()&&generation.load()==listenerEpoch){
     if(millis()-last>=10000){recordFailure(IDLE_TIMEOUT,0);break;}
     bool progress=false;
@@ -72,7 +74,15 @@ static void serve(void*){
     if(push||!request){uint8_t commands[32];int n=recv(client,commands,sizeof(commands),MSG_DONTWAIT);
      if(n>0){last=millis();progress=true;bool valid=true;for(int i=0;i<n;i++){uint8_t cmd=commands[i];
       if(timingPending){timing[timingUsed++]=cmd;if(timingUsed==4){clientTiming.store(handheld::read32(timing));timingPending=false;timingUsed=0;}continue;}
-      if(cmd=='P'&&!push&&!request&&!awaitResult){push=true;requests.fetch_add(1);stage.store(WAIT_FRAME);}
+      if((cmd=='P'||cmd=='L')&&!push&&!request&&!awaitResult){
+       push=true;pushWindow=cmd=='L'?1u:3u;
+       xSemaphoreTake(lock,portMAX_DELAY);
+       lowLatency=cmd=='L';
+       // A pre-request USB upload may already be waiting. Return its credit once.
+       if(lowLatency&&externalBuffers&&mailbox.len)credit.fetch_add(1);
+       xSemaphoreGive(lock);
+       requests.fetch_add(1);stage.store(WAIT_FRAME);
+      }
       else if(push&&cmd=='T'){timingPending=true;timingUsed=0;}
       else if(push&&(cmd=='G'||cmd=='B')&&outstanding){--outstanding;if(cmd=='G')decoded.fetch_add(1);else bad.fetch_add(1);}
       else if(!push&&cmd=='F'&&!request){requests.fetch_add(1);request=true;awaitResult=false;stage.store(WAIT_FRAME);}
@@ -80,8 +90,8 @@ static void serve(void*){
       else{recordFailure(BAD_COMMAND,cmd);valid=false;break;}}
       if(!valid)break;
      }else if(n==0){recordFailure(REMOTE_CLOSE,0);break;}else if(errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR){recordFailure(RECV_FAIL,errno);break;}}
-    bool canSend=push?outstanding<PUSH_WINDOW:request;
-    if(canSend){uint32_t n=0,id=0;uint8_t* payload=nullptr;xSemaphoreTake(lock,portMAX_DELAY);if(mailbox.acquire(n,id)){payload=mailbox.active;if(externalBuffers)credit.fetch_add(1);}xSemaphoreGive(lock);
+    bool canSend=push?outstanding<pushWindow:request;
+    if(canSend){uint32_t n=0,id=0;uint8_t* payload=nullptr;xSemaphoreTake(lock,portMAX_DELAY);if(mailbox.acquire(n,id)){payload=mailbox.active;if(externalBuffers&&!lowLatency)credit.fetch_add(1);}xSemaphoreGive(lock);
      if(payload){stage.store(SENDING);uint8_t *h=payload-12;memcpy(h,"BD45",4);handheld::write32(h+4,id);handheld::write32(h+8,n);uint32_t sendStart=millis();bool ok=sendExact(client,h,n+12,listenerEpoch);sendTiming.store(millis()-sendStart);xSemaphoreTake(lock,portMAX_DELAY);mailbox.release();if(ok&&!externalBuffers)credit.fetch_add(1);xSemaphoreGive(lock);if(!ok)break;delivered.fetch_add(1);if(push){++outstanding;}else{awaitResult=true;request=false;}stage.store(DELIVERED);last=millis();progress=true;}
     }
     if(!progress){
@@ -107,7 +117,7 @@ static bool start(){
 }
 static void stop(){enabled.store(false);generation.fetch_add(1);connected.store(false);stage.store(OFF);}
 static bool begin(uint32_t id,uint32_t size){if(!enabled.load()||!size||size>handheld::MAX_JPEG)return false;inputSize=size;inputUsed=0;inputSeq=id;return true;}
-static bool part(const uint8_t*p,size_t n,bool end){if(inputUsed>inputSize||n>inputSize-inputUsed)return false;memcpy(mailbox.incoming+inputUsed,p,n);inputUsed+=n;if(end){if(inputUsed!=inputSize)return false;received.fetch_add(1);xSemaphoreTake(lock,portMAX_DELAY);if(connected.load()&&mailbox.publish(inputSize,inputSeq))published.fetch_add(1);xSemaphoreGive(lock);}return true;}
+static bool part(const uint8_t*p,size_t n,bool end){if(inputUsed>inputSize||n>inputSize-inputUsed)return false;memcpy(mailbox.incoming+inputUsed,p,n);inputUsed+=n;if(end){if(inputUsed!=inputSize)return false;received.fetch_add(1);xSemaphoreTake(lock,portMAX_DELAY);if(connected.load()&&mailbox.publish(inputSize,inputSeq)){published.fetch_add(1);if(lowLatency&&externalBuffers)credit.fetch_add(1);}xSemaphoreGive(lock);}return true;}
 #else
 static bool start(){stage.store(LISTENING);return true;}static void stop(){stage.store(OFF);}static bool begin(uint32_t id,uint32_t){inputSeq=id;return true;}static bool part(const uint8_t*,size_t,bool end){if(end)received.fetch_add(1);return true;}
 #endif

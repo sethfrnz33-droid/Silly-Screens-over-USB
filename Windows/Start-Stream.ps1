@@ -18,6 +18,7 @@ public static class BrickCapture {
   public static bool ColorTest=false;
   public static bool Handheld=false,HandheldOnly=false;
   public static int HandheldFps=60,HandheldQuality=65,HandheldBudgetKbps=3000;
+  public static int HandheldWidth=400; // 400/320/200; R54 client accepts reduced rasters
   static volatile bool dsConnected=false;
   static uint dsSeq=0,dsPending=0,dsCredit=0,dsUsedCredit=0;
   static uint psramFlags=0,clientTiming=0,sendTiming=0;
@@ -212,7 +213,7 @@ public static class BrickCapture {
       if(Mode>=ModeCount){Mode=0;Console.WriteLine("CRT is in RAM fallback: 256x192 maximum until high raster is available.");}
       Console.WriteLine("CRT raster: 256x{0}; keys 1-{1} available; CRT R4{2}",hello[7]==1?384:192,ModeCount,(char)hello[3]);
       }
-      if(Handheld||HandheldOnly)Console.WriteLine("3DS: 400x240 RGB24 JPEG, target {0} FPS, adaptive quality up to {1}, budget {2} kbps, S3 port 4778",HandheldFps,HandheldQuality,HandheldBudgetKbps);
+      if(Handheld||HandheldOnly)Console.WriteLine("3DS: {3}x{4} JPEG -> 400x240 LCD, target {0} FPS, adaptive quality up to {1}, budget {2} kbps, S3 port 4778",HandheldFps,HandheldQuality,HandheldBudgetKbps,HandheldWidth,HandheldWidth*3/5);
       if(!HandheldOnly)Console.WriteLine("Native USB -> S3 -> Wi-Fi -> CRT: PWM64, target {0} FPS, frame window {1}, R52 PSRAM queued forwarding + lossless block delta",CaptureFps,Window);
       RunPipeline(usb,key,monitor,stretch);
       } finally { try {usb.DtrEnable=false;usb.RtsEnable=false;Thread.Sleep(300);} catch(IOException){} catch(InvalidOperationException){} }
@@ -451,7 +452,7 @@ public static class BrickCapture {
       Rectangle b=Screen.AllScreens[monitor].Bounds;ImageCodecInfo codec=null;
       foreach(var c in ImageCodecInfo.GetImageEncoders())if(c.FormatID==ImageFormat.Jpeg.Guid){codec=c;break;}
       if(codec==null)throw new IOException("Windows JPEG encoder unavailable");
-      const int W=400,H=240;
+      int W=HandheldWidth==200?200:HandheldWidth==320?320:400,H=W*3/5;
       using(var full=new Bitmap(b.Width,b.Height,PixelFormat.Format32bppRgb))using(var fg=Graphics.FromImage(full))
       using(var image=new Bitmap(W,H,PixelFormat.Format32bppRgb))using(var g=Graphics.FromImage(image))
       using(var rotated=new Bitmap(H,W,PixelFormat.Format32bppRgb))using(var rg=Graphics.FromImage(rotated)){
@@ -496,7 +497,7 @@ public static class BrickCapture {
     var pending=new Queue<Pending>();byte[] previous=null;int displayed=0;uint seq=0;long bytes=0;
     uint previousDisplayed=0;bool displayBaseline=false;var stats=Stopwatch.StartNew();usbWriteMs=0;sentFrames=0;crtParse=crtRender=-1;tcpBusy=queuePeak=crtHeap=s3Heap=s3MinHeap=-1;
     Help();
-    if(handheld!=null)Console.WriteLine("3DS DIAG: open SSID BrickCRT-R18 | AP 192.168.83.1:4778 | DHCP .100+ | start 3DS Silly Screens R53 app (required)");else Console.WriteLine("3DS mode OFF: use Start-CRT-and-3DS.cmd or Start-3DS-Only.cmd to enable it.");
+    if(handheld!=null)Console.WriteLine("3DS DIAG: open SSID BrickCRT-R18 | AP 192.168.83.1:4778 | DHCP .100+ | start 3DS Silly Screens R54 app for Game mode / reduced resolutions");else Console.WriteLine("3DS mode OFF: use Start-CRT-and-3DS.cmd or Start-3DS-Only.cmd to enable it.");
     try{
       while(true){
         bool changed,forceSave;bool running=Controls(out changed,out forceSave);
@@ -535,7 +536,7 @@ public static class BrickCapture {
             // next capture is encoded against the last actually transmitted frame.
           }
         }
-        if(!sentCrt)Thread.Sleep(2);
+        if(!sentCrt)Thread.Sleep(HandheldOnly?1:2);
         if(stats.ElapsedMilliseconds>=2000){
           int dropped;double captureMs;lock(latest.Gate){dropped=latest.Dropped;latest.Dropped=0;captureMs=latest.CaptureMs;}
           if(!HandheldOnly)Console.WriteLine("ACKed updates {0:F1} FPS | {1:F2} Mbit/s | payload {2:F1} KB | capture {3:F1} ms | stale captures {4} | in flight {5}",displayed*1000.0/stats.ElapsedMilliseconds,bytes*8.0/stats.ElapsedMilliseconds/1000.0,bytes/1024.0/Math.Max(1,displayed),captureMs,dropped,pending.Count);
