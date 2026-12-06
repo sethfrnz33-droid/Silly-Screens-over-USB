@@ -20,7 +20,7 @@ public static class BrickCapture {
   public static int HandheldFps=60,HandheldQuality=65,HandheldBudgetKbps=3000;
   public static bool AllowHandheldMouse=false,HandheldAudio=false,HandheldHid=false;
   static volatile bool dsAudioOnline=false;
-  public static int HandheldWidth=400; // 400/320/200; R54 client accepts reduced rasters
+  public static int HandheldWidth=400; // R58: 400/320/280/240/200
   static volatile bool dsConnected=false;
   static uint dsSeq=0,dsPending=0,dsCredit=0,dsUsedCredit=0;
   static uint psramFlags=0,clientTiming=0,sendTiming=0;
@@ -546,7 +546,7 @@ public static class BrickCapture {
       Rectangle b=SelectedScreen(monitor).Bounds;ImageCodecInfo codec=null;
       foreach(var c in ImageCodecInfo.GetImageEncoders())if(c.FormatID==ImageFormat.Jpeg.Guid){codec=c;break;}
       if(codec==null)throw new IOException("Windows JPEG encoder unavailable");
-      int W=HandheldWidth==200?200:HandheldWidth==320?320:400,H=W*3/5;
+      int W=HandheldWidth==200||HandheldWidth==240||HandheldWidth==280||HandheldWidth==320?HandheldWidth:400,H=W*3/5;
       using(var full=new Bitmap(b.Width,b.Height,PixelFormat.Format32bppRgb))using(var fg=Graphics.FromImage(full))
       using(var image=new Bitmap(W,H,PixelFormat.Format32bppRgb))using(var g=Graphics.FromImage(image))
       using(var rotated=new Bitmap(H,W,PixelFormat.Format32bppRgb))using(var rg=Graphics.FromImage(rotated)){
@@ -574,7 +574,7 @@ public static class BrickCapture {
   static void SendHandheld(SerialPort usb,HandheldLatest latest,Queue<Pending> pending){
     if(!dsConnected||dsPending!=0||latest==null||!creditKnown||dsCredit==dsUsedCredit)return;
     // Keep newest capture, but avoid flooding the bridge with frames the handheld cannot display.
-    int uploadFps=Math.Max(12,Math.Min(HandheldFps,dsObservedFps+4));
+    int uploadFps=Math.Min(HandheldFps,Math.Max(12,dsObservedFps+4));
     if(NowMs()-dsLastUpload<1000/uploadFps)return;
     int queued=0;foreach(Pending p in pending)queued+=p.Bytes;
     byte[] jpg;lock(latest.Gate){if(latest.Error!=null)throw new IOException("3DS capture failed",latest.Error);jpg=latest.Jpeg;if(jpg==null||queued+jpg.Length+12>MaxOutstanding)return;latest.Jpeg=null;}
@@ -597,7 +597,7 @@ public static class BrickCapture {
     var pending=new Queue<Pending>();byte[] previous=null;int displayed=0;uint seq=0;long bytes=0;
     uint previousDisplayed=0;bool displayBaseline=false;var stats=Stopwatch.StartNew();usbWriteMs=0;sentFrames=0;crtParse=crtRender=-1;tcpBusy=queuePeak=crtHeap=s3Heap=s3MinHeap=-1;
     Help();
-    if(handheld!=null)Console.WriteLine("3DS DIAG: open SSID BrickCRT-R18 | AP 192.168.83.1:4778 | DHCP .100+ | start 3DS Silly Screens R57 app for Game mode / reduced resolutions");else Console.WriteLine("3DS mode OFF: use Start-CRT-and-3DS.cmd or Start-3DS-Only.cmd to enable it.");
+    if(handheld!=null)Console.WriteLine("3DS DIAG: open SSID BrickCRT-R18 | AP 192.168.83.1:4778 | DHCP .100+ | start 3DS Silly Screens R58 app for Game mode / reduced resolutions");else Console.WriteLine("3DS mode OFF: use Start-CRT-and-3DS.cmd or Start-3DS-Only.cmd to enable it.");
     try{
       while(true){
         if(mouseButtons!=0&&NowMs()-mouseAt>250)ReleaseMouse();
