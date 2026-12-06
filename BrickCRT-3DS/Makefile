@@ -7,7 +7,7 @@ include $(DEVKITARM)/3ds_rules
 TARGET := BrickCRT-3DS
 BUILD := build
 SOURCES := source
-APP_TITLE := Silly Screens R55
+APP_TITLE := Silly Screens R56
 APP_DESCRIPTION := Full-colour wireless desktop viewer
 APP_AUTHOR := BrickCRT
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
