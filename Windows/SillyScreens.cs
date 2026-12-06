@@ -85,13 +85,13 @@ public static class EngineLoader {
 public sealed class MainWindow : Form {
     readonly string folder = AppDomain.CurrentDomain.BaseDirectory;
     readonly string prefs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SillyScreens","settings.txt");
-    readonly ComboBox port = new ComboBox(), monitor = new ComboBox(), mode = new ComboBox(), dsResolution = new ComboBox();
+    readonly ComboBox port = new ComboBox(), monitor = new ComboBox(), dsResolution = new ComboBox();
     readonly Button displayModes = new Button();
     readonly CheckBox nativeMode=new CheckBox();
     readonly Dictionary<string,string> sillyPorts=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     NativeDisplay native;string nativeParent,nativePort;bool refreshing;int nativeRetryAt=Environment.TickCount;
     bool devicesDirty; int deviceRefreshAt;
-    readonly NumericUpDown crtFps = new NumericUpDown(), dsFps = new NumericUpDown(), quality = new NumericUpDown(), budget = new NumericUpDown();
+    readonly NumericUpDown dsFps = new NumericUpDown(), quality = new NumericUpDown(), budget = new NumericUpDown();
     readonly CheckBox cursor = new CheckBox(), stretch = new CheckBox(), remoteMouse = new CheckBox(), remoteAudio = new CheckBox(), remoteHid = new CheckBox();
     readonly Button start = new Button(), stop = new Button(), refresh = new Button(), copy = new Button(), clear = new Button();
     readonly Label status = new Label(), dsRate = new Label(), link = new Label(), memory = new Label(), timing = new Label(), path = new Label(), geometry = new Label();
@@ -130,25 +130,23 @@ public sealed class MainWindow : Form {
         status.Text="Ready";status.Dock=DockStyle.Fill;status.TextAlign=ContentAlignment.MiddleRight;status.ForeColor=Color.FromArgb(149,203,255);header.Controls.Add(status,1,0);
         layout.Controls.Add(header,0,0);
         var config = Row();
-        ConfigureCombo(port,115,true);ConfigureCombo(monitor,350,false);ConfigureCombo(mode,165,false);
-        mode.Items.Add("3DS USB");mode.SelectedIndex=0;
+        ConfigureCombo(port,115,true);ConfigureCombo(monitor,350,false);
         AddField(config,"USB port",port);AddField(config,"Source display",monitor);
         StyleButton(refresh,"Refresh",90);refresh.Click+=delegate { RefreshDevices(); };config.Controls.Add(refresh);
         StyleButton(displayModes,"Resolution...",112);displayModes.Click+=delegate { ChangeSourceResolution(); };config.Controls.Add(displayModes);
         layout.Controls.Add(config,0,1);
         var settings = Row(); settings.WrapContents=true;
         ConfigureCombo(dsResolution,110,false);dsResolution.Items.AddRange(new object[]{"400 x 240","320 x 192","200 x 120","240 x 144","280 x 168"});dsResolution.SelectedIndex=ClampInt(Read("dsResolution","2"),0,4,2);
-        Number(crtFps,1,120,ClampInt(Read("crt","31"),1,120,31),70);
         Number(dsFps,1,60,ClampInt(Read("ds","60"),1,60,60),70);
         Number(quality,15,95,ClampInt(Read("quality","45"),15,95,45),70);
         Number(budget,500,10000,ClampInt(Read("budget","1500"),500,10000,1500),86);
         AddField(settings,"Render size",dsResolution);AddField(settings,"FPS limit",dsFps);AddField(settings,"JPEG quality",quality);AddField(settings,"Video kbps",budget);
         Number(trackpadX,10,400,ClampInt(Read("trackpadX","100"),10,400,100),84);Number(trackpadY,10,400,ClampInt(Read("trackpadY","100"),10,400,100),84);Number(masterVolume,0,400,ClampInt(Read("masterVolume","100"),0,400,100),92);
         trackpadX.Increment=5;trackpadY.Increment=5;masterVolume.Increment=10;
-        AddField(settings,"Mouse X %",trackpadX);AddField(settings,"Mouse Y %",trackpadY);AddField(settings,"Master vol %",masterVolume);
+        AddField(settings,"Trackpad X %",trackpadX);AddField(settings,"Trackpad Y %",trackpadY);AddField(settings,"Master vol %",masterVolume);
         drawing.Text="Allow drawing";drawing.AutoSize=true;drawing.Margin=new Padding(0,26,8,0);drawing.Checked=Read("drawing","1")=="1";settings.Controls.Add(drawing);
         bottomEnabled.Text="Independent bottom display";bottomEnabled.AutoSize=true;bottomEnabled.Margin=new Padding(0,26,8,0);bottomEnabled.Checked=Read("bottomDisplay","0")=="1";settings.Controls.Add(bottomEnabled);
-        bottomHotkey.Text="Allow START+SELECT toggle";bottomHotkey.AutoSize=true;bottomHotkey.Margin=new Padding(0,26,8,0);settings.Controls.Add(bottomHotkey);locked.Add(bottomHotkey);
+        bottomHotkey.Text="Allow START+SELECT toggle";bottomHotkey.Checked=Read("bottomHotkey","0")=="1";bottomHotkey.AutoSize=true;bottomHotkey.Margin=new Padding(0,26,8,0);settings.Controls.Add(bottomHotkey);locked.Add(bottomHotkey);
         StyleButton(bottomResolution,"Bottom resolution",145);bottomResolution.Enabled=false;bottomResolution.Click+=delegate{string name=NativeDisplay.MonitorName(true);if(!String.IsNullOrEmpty(name))try{DisplayResolution.Show(this,name);}catch(Exception ex){status.Text=ex.Message;}};settings.Controls.Add(bottomResolution);
         bottomEnabled.CheckedChanged+=delegate{SyncBottom();};
         trackpadX.ValueChanged+=delegate{ApplyLiveSettings();};trackpadY.ValueChanged+=delegate{ApplyLiveSettings();};masterVolume.ValueChanged+=delegate{ApplyLiveSettings();};drawing.CheckedChanged+=delegate{ApplyLiveSettings();};
@@ -183,7 +181,7 @@ public sealed class MainWindow : Form {
         StyleButton(clear,"Clear",70);clear.Margin=new Padding(2);clear.Click+=delegate { log.Clear(); };bar.Controls.Add(clear);details.Controls.Add(bar,0,0);
         log.Multiline=true;log.ReadOnly=true;log.Dock=DockStyle.Fill;log.WordWrap=false;log.ScrollBars=ScrollBars.Both;log.BackColor=Color.FromArgb(17,19,22);log.ForeColor=Color.FromArgb(204,211,220);log.Font=new Font("Consolas",9F);log.BorderStyle=BorderStyle.FixedSingle;
         details.Controls.Add(log,0,1);layout.Controls.Add(details,0,5);
-        locked.AddRange(new Control[]{port,monitor,mode,refresh,displayModes,dsResolution,crtFps,dsFps,quality,budget,cursor,stretch,remoteMouse,remoteAudio,remoteHid});
+        locked.AddRange(new Control[]{port,monitor,refresh,displayModes,dsResolution,dsFps,quality,budget,cursor,stretch,remoteMouse,remoteAudio,remoteHid});
         RefreshDevices();timer.Interval=150;timer.Tick+=delegate{ DrainLog();ApplyLiveSettings();CheckBottomToggle();
             if(native!=null&&nativePort!=null&&!SerialPort.GetPortNames().Contains(nativePort,StringComparer.OrdinalIgnoreCase)){if(worker!=null&&worker.IsAlive)RequestStop();DetachNative();devicesDirty=true;deviceRefreshAt=unchecked(Environment.TickCount+700);}
             if(devicesDirty&&(worker==null||!worker.IsAlive)&&unchecked(Environment.TickCount-deviceRefreshAt)>=0){devicesDirty=false;RefreshDevices();}
@@ -223,7 +221,7 @@ public sealed class MainWindow : Form {
             int result=bottomNative.CreationResult;
             if(result!=int.MinValue&&result<0)throw new InvalidOperationException("Bottom enumeration failed: 0x"+result.ToString("X8"));
             bottomReady=result==0&&!String.IsNullOrEmpty(NativeDisplay.MonitorName(true));bottomResolution.Enabled=bottomReady;
-            if(!bottomReady&&unchecked(Environment.TickCount-bottomStarted)>20000)throw new InvalidOperationException("Bottom display not active: install the optional driver, then extend it in Windows Display Settings.");
+            if(!bottomReady&&unchecked(Environment.TickCount-bottomStarted)>20000){status.Text="Extend the bottom display in Windows Display Settings";bottomStarted=Environment.TickCount;}
         }catch(Exception ex){DetachBottom();bottomEnabled.Checked=false;GuiConsole.WriteLine("Bottom display: "+ex.Message);status.Text=ex.Message;}
     }
     void CheckBottomToggle(){Type t=liveEngine;if(t==null)return;int n=(int)t.GetField("DualToggleCounter").GetValue(null);int change=unchecked(n-observedToggle);observedToggle=n;if((change&1)!=0&&bottomHotkey.Checked){bottomEnabled.Checked=!bottomEnabled.Checked;}}
@@ -231,7 +229,7 @@ public sealed class MainWindow : Form {
     void SavePrefs(){try{
         Directory.CreateDirectory(Path.GetDirectoryName(prefs));
         string device=monitor.SelectedIndex>=0&&monitor.SelectedIndex<monitorNames.Count?monitorNames[monitor.SelectedIndex]:"";
-        File.WriteAllLines(prefs,new[]{"port="+port.Text,"monitor="+device,"trackpadX="+trackpadX.Value,"trackpadY="+trackpadY.Value,"masterVolume="+masterVolume.Value,"drawing="+(drawing.Checked?"1":"0"),"bottomDisplay="+(bottomEnabled.Checked?"1":"0"),"ds="+dsFps.Value,"dsResolution="+dsResolution.SelectedIndex,"quality="+quality.Value,"budget="+budget.Value,"cursor="+(cursor.Checked?"1":"0"),"stretch="+(stretch.Checked?"1":"0"),"nativeDisplay="+(nativeMode.Checked?"1":"0")});
+        File.WriteAllLines(prefs,new[]{"port="+port.Text,"monitor="+device,"trackpadX="+trackpadX.Value,"trackpadY="+trackpadY.Value,"masterVolume="+masterVolume.Value,"drawing="+(drawing.Checked?"1":"0"),"bottomDisplay="+(bottomEnabled.Checked?"1":"0"),"bottomHotkey="+(bottomHotkey.Checked?"1":"0"),"ds="+dsFps.Value,"dsResolution="+dsResolution.SelectedIndex,"quality="+quality.Value,"budget="+budget.Value,"cursor="+(cursor.Checked?"1":"0"),"stretch="+(stretch.Checked?"1":"0"),"nativeDisplay="+(nativeMode.Checked?"1":"0")});
     }catch(IOException){}catch(UnauthorizedAccessException){}}
     void DetachNative(){if(native!=null){native.Dispose();native=null;}nativeParent=nativePort=null;}
     void SyncNative(){
@@ -279,7 +277,7 @@ public sealed class MainWindow : Form {
         NativeDisplay direct=null;
         if(nativeMode.Checked){if(!NativeDisplay.Elevated()){status.Text="Run as administrator for development driver";return;}SyncNative();string name=NativeDisplay.MonitorName();if(native==null||String.IsNullOrEmpty(name)||monitorNames[monitor.SelectedIndex]!=name){status.Text="Native monitor not ready";GuiConsole.WriteLine("Native mode requires the installed IddCx driver, administrator rights and a connected Silly Screens USB device. No legacy capture fallback.");return;}direct=native;}
         string selectedNativeMonitor=direct==null?"":monitorNames[monitor.SelectedIndex];
-        int monitorIndex=monitor.SelectedIndex,renderWidth=new[]{400,320,200,240,280}[dsResolution.SelectedIndex],cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked,mouse=remoteMouse.Checked,audio=remoteAudio.Checked,hid=remoteHid.Checked;
+        int monitorIndex=monitor.SelectedIndex,renderWidth=new[]{400,320,200,240,280}[dsResolution.SelectedIndex],df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked,mouse=remoteMouse.Checked,audio=remoteAudio.Checked,hid=remoteHid.Checked;
         if(hid&&MessageBox.Show(this,"Allow the connected 3DS to control the PC gamepad and keyboard? The local Wi-Fi is open; enable only in a trusted environment.","Enable 3DS input",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         if(mouse&&MessageBox.Show(this,"The S3 Wi-Fi is open. Enable PC mouse control only in a trusted environment; a connected client can move/click your mouse. Continue?","Enable remote mouse",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         int sx=(int)trackpadX.Value,sy=(int)trackpadY.Value,vol=(int)masterVolume.Value;bool draw=drawing.Checked,dualHotkey=bottomHotkey.Checked;
@@ -298,7 +296,7 @@ public sealed class MainWindow : Form {
                 EngineLoader.Set(t,"TrackpadX",sx);EngineLoader.Set(t,"TrackpadY",sy);EngineLoader.Set(t,"MasterVolume",vol);EngineLoader.Set(t,"AllowDrawing",draw);EngineLoader.Set(t,"AllowDualHotkey",dualHotkey);t.GetField("BottomFrameSource").SetValue(null,new Func<Bitmap>(CaptureBottom));observedToggle=(int)t.GetField("DualToggleCounter").GetValue(null);liveEngine=t;
                 EngineLoader.Set(t,"HandheldHid",hid);EngineLoader.Set(t,"HandheldAudio",audio);EngineLoader.Set(t,"AllowHandheldMouse",mouse);EngineLoader.Set(t,"HandheldWidth",renderWidth);EngineLoader.Set(t,"HandheldFps",df);EngineLoader.Set(t,"HandheldQuality",q);EngineLoader.Set(t,"HandheldBudgetKbps",kbps);
                 EngineLoader.Set(t,"ColorTest",false);EngineLoader.Set(t,"LegacyCapture",false);EngineLoader.Set(t,"ShowCursor",cur);EngineLoader.Set(t,"Window",2);EngineLoader.Set(t,"UseLaunchCaptureSettings",true);
-                t.GetMethod("RunBridge").Invoke(null,new object[]{com,0xFAF84D98u,monitorIndex,cf,st});
+                t.GetMethod("RunBridge").Invoke(null,new object[]{com,0xFAF84D98u,monitorIndex,df,st});
             }catch(Exception ex){Exception inner=ex is TargetInvocationException&&ex.InnerException!=null?ex.InnerException:ex;GuiConsole.WriteLine("ERROR: "+inner);}
         });worker.IsBackground=true;worker.Start();
     }
