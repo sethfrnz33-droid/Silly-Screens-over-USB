@@ -101,7 +101,7 @@ public sealed class MainWindow : Form {
     string crtValue = "--", dsValue = "--";
     public MainWindow() {
         Text = "Silly Screens"; StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(930,720); MinimumSize = new Size(790,620);
+        ClientSize = new Size(1020,740); MinimumSize = new Size(940,660);
         Font = new Font("Segoe UI",9F); AutoScaleMode = AutoScaleMode.Font;
         BackColor = Color.FromArgb(24,26,30); ForeColor = Color.FromArgb(235,238,242);
         LoadPrefs();
@@ -210,7 +210,7 @@ public sealed class MainWindow : Form {
                 t.GetMethod("DPI").Invoke(null,null);
                 EngineLoader.Set(t,"Handheld",modeIndex!=1);EngineLoader.Set(t,"HandheldOnly",modeIndex==0);
                 EngineLoader.Set(t,"HandheldFps",df);EngineLoader.Set(t,"HandheldQuality",q);EngineLoader.Set(t,"HandheldBudgetKbps",kbps);
-                EngineLoader.Set(t,"ColorTest",false);EngineLoader.Set(t,"LegacyCapture",false);EngineLoader.Set(t,"ShowCursor",cur);EngineLoader.Set(t,"Window",2);
+                EngineLoader.Set(t,"ColorTest",false);EngineLoader.Set(t,"LegacyCapture",false);EngineLoader.Set(t,"ShowCursor",cur);EngineLoader.Set(t,"Window",2);EngineLoader.Set(t,"UseLaunchCaptureSettings",true);
                 t.GetMethod("RunBridge").Invoke(null,new object[]{com,0xFAF84D98u,monitorIndex,cf,st});
             }catch(Exception ex){Exception inner=ex is TargetInvocationException&&ex.InnerException!=null?ex.InnerException:ex;GuiConsole.WriteLine("ERROR: "+inner);}
         });worker.IsBackground=true;worker.Start();
@@ -237,15 +237,16 @@ public sealed class MainWindow : Form {
     }
 }
 public static class SillyScreensProgram {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [STAThread] public static int Main(string[] args) {
         if(args.Length>0&&args[0]=="--self-test"){
-            try{Type t=EngineLoader.Load(AppDomain.CurrentDomain.BaseDirectory);t.GetMethod("QuantSelfTest").Invoke(null,null);return 0;}
+            try{Type t=EngineLoader.Load(AppDomain.CurrentDomain.BaseDirectory);EngineLoader.Set(t,"UseLaunchCaptureSettings",true);t.GetMethod("QuantSelfTest").Invoke(null,null);GuiConsole.Reset();GuiConsole.Key(ConsoleKey.Z);if(!GuiConsole.KeyAvailable||GuiConsole.ReadKey(true).Key!=ConsoleKey.Z||GuiConsole.KeyAvailable)throw new Exception("GUI command queue failed");GuiConsole.Stop();if(!GuiConsole.KeyAvailable||GuiConsole.ReadKey(true).Key!=ConsoleKey.Q)throw new Exception("GUI stop failed");GuiConsole.Reset();if(GuiConsole.KeyAvailable)throw new Exception("GUI reset failed");return 0;}
             catch(Exception ex){File.WriteAllText(Path.Combine(Path.GetTempPath(),"SillyScreens-self-test-error.txt"),ex.ToString());return 1;}
         }
         bool created;
         using(var mutex=new Mutex(true,"Local\\SillyScreens.Windows",out created)){
             if(!created){MessageBox.Show("Silly Screens is already running.","Silly Screens");return 1;}
-            Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+            try{SetProcessDPIAware();}catch{} Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainWindow());return 0;
         }
     }
