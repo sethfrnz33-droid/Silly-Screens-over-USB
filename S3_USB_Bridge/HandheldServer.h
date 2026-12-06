@@ -17,6 +17,10 @@ static std::atomic<bool> connected{false};
 static std::atomic<uint32_t> stage{OFF},failure{NONE},lastErr{0},peerIP{0},requests{0},received{0},published{0},delivered{0},decoded{0},bad{0};
 static uint32_t inputSeq=0;
 static std::atomic<uint32_t> clientTiming{0},sendTiming{0};
+// Latest state, bounded relative movement; bit 31 means a report is available.
+static std::atomic<uint32_t> mouseReport{0};
+static void mouseInput(const uint8_t*p){if((p[2]&~3u)!=0)return;mouseReport.store(0x80000000u|uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16));}
+static uint32_t takeMouse(){return mouseReport.exchange(0);}
 // Absolute, lifetime upload credit: one on connection; replenish on acquire with three buffers, on release with two.
 static std::atomic<uint32_t> credit{0};
 static void recordFailure(uint32_t why,int err){lastErr.store(uint32_t(err));failure.store(why);}
@@ -64,7 +68,7 @@ static void serve(void*){
    setsockopt(client,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof(yes));peerIP.store(ntohl(peer.sin_addr.s_addr));
    failure.store(NONE);lastErr.store(0);clientTiming.store(0);sendTiming.store(0);
    xSemaphoreTake(lock,portMAX_DELAY);lowLatency=false;mailbox.clear();connected.store(true);credit.fetch_add(1);xSemaphoreGive(lock);stage.store(CONNECTED);uint32_t last=millis();bool request=false,awaitResult=false,push=false;unsigned outstanding=0;
-   uint8_t timing[4];unsigned timingUsed=0;bool timingPending=false;
+   uint8_t timing[4],mouse[3];unsigned timingUsed=0,mouseUsed=0;bool timingPending=false,mousePending=false,mouseSeen=false;
    unsigned pushWindow=3; // P: throughput; L: one outstanding display result
    while(enabled.load()&&generation.load()==listenerEpoch){
     if(millis()-last>=10000){recordFailure(IDLE_TIMEOUT,0);break;}
@@ -73,6 +77,7 @@ static void serve(void*){
     // legacy F/G/B request mode remains supported for existing clients.
     if(push||!request){uint8_t commands[32];int n=recv(client,commands,sizeof(commands),MSG_DONTWAIT);
      if(n>0){last=millis();progress=true;bool valid=true;for(int i=0;i<n;i++){uint8_t cmd=commands[i];
+      if(mousePending){mouse[mouseUsed++]=cmd;if(mouseUsed==3){mouseInput(mouse);mouseSeen=true;mousePending=false;mouseUsed=0;}continue;}
       if(timingPending){timing[timingUsed++]=cmd;if(timingUsed==4){clientTiming.store(handheld::read32(timing));timingPending=false;timingUsed=0;}continue;}
       if((cmd=='P'||cmd=='L')&&!push&&!request&&!awaitResult){
        push=true;pushWindow=cmd=='L'?1u:3u;
@@ -83,6 +88,7 @@ static void serve(void*){
        xSemaphoreGive(lock);
        requests.fetch_add(1);stage.store(WAIT_FRAME);
       }
+      else if(push&&cmd=='M'){mousePending=true;mouseUsed=0;}
       else if(push&&cmd=='T'){timingPending=true;timingUsed=0;}
       else if(push&&(cmd=='G'||cmd=='B')&&outstanding){--outstanding;if(cmd=='G')decoded.fetch_add(1);else bad.fetch_add(1);}
       else if(!push&&cmd=='F'&&!request){requests.fetch_add(1);request=true;awaitResult=false;stage.store(WAIT_FRAME);}
@@ -99,6 +105,7 @@ static void serve(void*){
      else{fd_set readable;FD_ZERO(&readable);FD_SET(client,&readable);timeval wait={0,20000};select(client+1,&readable,nullptr,nullptr,&wait);}
     }
    }
+   if(mouseSeen){mouseReport.store(0x80000000u);}
    connected.store(false);close(client);xSemaphoreTake(lock,portMAX_DELAY);if(generation.load()==listenerEpoch)mailbox.clear();xSemaphoreGive(lock);stage.store(LISTENING);
   }
   close(listener);
@@ -115,7 +122,7 @@ static bool start(){
  }
  generation.fetch_add(1);xSemaphoreTake(lock,portMAX_DELAY);mailbox.clear();xSemaphoreGive(lock);stage.store(STARTING);failure.store(NONE);lastErr.store(0);peerIP.store(0);enabled.store(true);return true;
 }
-static void stop(){enabled.store(false);generation.fetch_add(1);connected.store(false);stage.store(OFF);}
+static void stop(){mouseReport.store(0);enabled.store(false);generation.fetch_add(1);connected.store(false);stage.store(OFF);}
 static bool begin(uint32_t id,uint32_t size){if(!enabled.load()||!size||size>handheld::MAX_JPEG)return false;inputSize=size;inputUsed=0;inputSeq=id;return true;}
 static bool part(const uint8_t*p,size_t n,bool end){if(inputUsed>inputSize||n>inputSize-inputUsed)return false;memcpy(mailbox.incoming+inputUsed,p,n);inputUsed+=n;if(end){if(inputUsed!=inputSize)return false;received.fetch_add(1);xSemaphoreTake(lock,portMAX_DELAY);if(connected.load()&&mailbox.publish(inputSize,inputSeq)){published.fetch_add(1);if(lowLatency&&externalBuffers)credit.fetch_add(1);}xSemaphoreGive(lock);}return true;}
 #else

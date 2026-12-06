@@ -89,7 +89,7 @@ public sealed class MainWindow : Form {
     readonly Button displayModes = new Button();
     bool devicesDirty; int deviceRefreshAt;
     readonly NumericUpDown crtFps = new NumericUpDown(), dsFps = new NumericUpDown(), quality = new NumericUpDown(), budget = new NumericUpDown();
-    readonly CheckBox cursor = new CheckBox(), stretch = new CheckBox();
+    readonly CheckBox cursor = new CheckBox(), stretch = new CheckBox(), remoteMouse = new CheckBox();
     readonly Button start = new Button(), stop = new Button(), refresh = new Button(), copy = new Button(), clear = new Button();
     readonly Label status = new Label(), crtRate = new Label(), dsRate = new Label(), link = new Label(), memory = new Label(), timing = new Label(), path = new Label(), geometry = new Label();
     readonly TextBox log = new TextBox();
@@ -137,7 +137,7 @@ public sealed class MainWindow : Form {
         AddField(settings,"3DS render",dsResolution);AddField(settings,"CRT FPS",crtFps);AddField(settings,"3DS FPS",dsFps);AddField(settings,"JPEG quality",quality);AddField(settings,"3DS kbps",budget);
         cursor.Text="Cursor";cursor.Checked=Read("cursor","1")=="1";cursor.AutoSize=true;cursor.Margin=new Padding(8,26,8,0);
         stretch.Text="Stretch";stretch.Checked=Read("stretch","0")=="1";stretch.AutoSize=true;stretch.Margin=new Padding(0,26,8,0);
-        settings.Controls.Add(cursor);settings.Controls.Add(stretch);
+        settings.Controls.Add(cursor);settings.Controls.Add(stretch);remoteMouse.Text="3DS mouse";remoteMouse.AutoSize=true;remoteMouse.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteMouse);
         StyleButton(start,"Start",86);start.BackColor=Color.FromArgb(47,103,160);start.Click+=delegate { StartStream(); };settings.Controls.Add(start);
         StyleButton(stop,"Stop",86);stop.Enabled=false;stop.Click+=delegate { RequestStop(); };settings.Controls.Add(stop);
         layout.Controls.Add(settings,0,2);
@@ -161,7 +161,7 @@ public sealed class MainWindow : Form {
         StyleButton(clear,"Clear",70);clear.Margin=new Padding(2);clear.Click+=delegate { log.Clear(); };bar.Controls.Add(clear);details.Controls.Add(bar,0,0);
         log.Multiline=true;log.ReadOnly=true;log.Dock=DockStyle.Fill;log.WordWrap=false;log.ScrollBars=ScrollBars.Both;log.BackColor=Color.FromArgb(17,19,22);log.ForeColor=Color.FromArgb(204,211,220);log.Font=new Font("Consolas",9F);log.BorderStyle=BorderStyle.FixedSingle;
         details.Controls.Add(log,0,1);layout.Controls.Add(details,0,5);
-        locked.AddRange(new Control[]{port,monitor,mode,refresh,displayModes,dsResolution,crtFps,dsFps,quality,budget,cursor,stretch});
+        locked.AddRange(new Control[]{port,monitor,mode,refresh,displayModes,dsResolution,crtFps,dsFps,quality,budget,cursor,stretch,remoteMouse});
         RefreshDevices();timer.Interval=150;timer.Tick+=delegate{ DrainLog(); if(devicesDirty&&(worker==null||!worker.IsAlive)&&unchecked(Environment.TickCount-deviceRefreshAt)>=0){devicesDirty=false;RefreshDevices();} };timer.Start();
         FormClosing+=delegate(object sender,FormClosingEventArgs e){SavePrefs();if(worker!=null&&worker.IsAlive){closePending=true;e.Cancel=true;RequestStop();}};
     }
@@ -205,7 +205,8 @@ public sealed class MainWindow : Form {
     void StartStream(){
         if(worker!=null&&worker.IsAlive)return;
         string com=port.Text.Trim().ToUpperInvariant();if(!Regex.IsMatch(com,@"^COM[0-9]+$")||monitor.SelectedIndex<0){status.Text="Select USB port and monitor";return;}
-        int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,renderWidth=dsResolution.SelectedIndex==2?200:dsResolution.SelectedIndex==1?320:400,cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked;
+        int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,renderWidth=dsResolution.SelectedIndex==2?200:dsResolution.SelectedIndex==1?320:400,cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked,mouse=remoteMouse.Checked;
+        if(mouse&&MessageBox.Show(this,"The S3 Wi-Fi is open. Enable PC mouse control only in a trusted environment; a connected client can move/click your mouse. Continue?","Enable remote mouse",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         SavePrefs();GuiConsole.Reset();crtRate.Text="CRT: -- FPS";dsRate.Text="3DS: -- FPS";link.Text="Connection: opening USB";memory.Text="S3 memory: --";timing.Text="Timing: --";path.Text="Frames: --";geometry.Text="View: waiting for settings";status.Text="Starting";
         foreach(Control c in locked)c.Enabled=false;start.Enabled=false;stop.Enabled=true;controls.Enabled=true;
         worker=new Thread(delegate(){
@@ -215,7 +216,7 @@ public sealed class MainWindow : Form {
                 if(GuiConsole.Stopping)return;
                 t.GetMethod("DPI").Invoke(null,null);
                 EngineLoader.Set(t,"Handheld",modeIndex!=1);EngineLoader.Set(t,"HandheldOnly",modeIndex==0);
-                EngineLoader.Set(t,"HandheldWidth",renderWidth);EngineLoader.Set(t,"HandheldFps",df);EngineLoader.Set(t,"HandheldQuality",q);EngineLoader.Set(t,"HandheldBudgetKbps",kbps);
+                EngineLoader.Set(t,"AllowHandheldMouse",mouse);EngineLoader.Set(t,"HandheldWidth",renderWidth);EngineLoader.Set(t,"HandheldFps",df);EngineLoader.Set(t,"HandheldQuality",q);EngineLoader.Set(t,"HandheldBudgetKbps",kbps);
                 EngineLoader.Set(t,"ColorTest",false);EngineLoader.Set(t,"LegacyCapture",false);EngineLoader.Set(t,"ShowCursor",cur);EngineLoader.Set(t,"Window",2);EngineLoader.Set(t,"UseLaunchCaptureSettings",true);
                 t.GetMethod("RunBridge").Invoke(null,new object[]{com,0xFAF84D98u,monitorIndex,cf,st});
             }catch(Exception ex){Exception inner=ex is TargetInvocationException&&ex.InnerException!=null?ex.InnerException:ex;GuiConsole.WriteLine("ERROR: "+inner);}

@@ -230,6 +230,7 @@ void stream(){
         if(!writeCDC(d,sizeof(d))){fault="USBT";break;}creditSent=credit;connectionSent=online;creditKnown=true;
       }
     }
+    if(dsEnabled&&tud_cdc_n_write_available(0)>=5){uint32_t reportMouse=ds::takeMouse();if(reportMouse){uint8_t d[5];ds::appendRecord(d,'M',reportMouse&0x00ffffffu);if(!writeCDC(d,sizeof(d))){fault="USBT";break;}}}
     if(dsEnabled&&millis()-dsReport>=500&&tud_cdc_n_write_available(0)>=ds::DIAG_SIZE){uint8_t d[ds::DIAG_SIZE];ds::diagnostics(d,stations());if(!writeCDC(d,sizeof(d))){fault="USBT";break;}dsReport=millis();}
     if(dsEnabled&&millis()-netReport>=500&&tud_cdc_n_write_available(0)>=apnet::DIAG_SIZE){uint8_t d[apnet::DIAG_SIZE];apnet::diagnostics(d);if(!writeCDC(d,sizeof(d))){fault="USBT";break;}netReport=millis();}
     if(millis()-memReport>=500&&tud_cdc_n_write_available(0)>=45){
