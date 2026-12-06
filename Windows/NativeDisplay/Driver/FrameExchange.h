@@ -4,8 +4,14 @@
 #include <winioctl.h>
 #include <cstdint>
 #include <cstring>
+#ifdef SILLY_BOTTOM_DISPLAY
+// Separate package, UMDF host group, capture interface and monitor identity.
+static const GUID SILLY_FRAME_INTERFACE={0x484b3f57,0x56e4,0x4c36,{0xa5,0x8e,0x37,0x97,0xd7,0x4d,0x6b,0xd5}};
+static const GUID SILLY_MONITOR_CONTAINER={0xc7820da6,0xd806,0x4214,{0xb5,0xc4,0x18,0x72,0xe3,0x8f,0xc2,0xa1}};
+#else
 static const GUID SILLY_FRAME_INTERFACE={0x484b3f56,0x56e4,0x4c36,{0xa5,0x8e,0x37,0x97,0xd7,0x4d,0x6b,0xd5}};
 static const GUID SILLY_MONITOR_CONTAINER={0xc7820da5,0xd806,0x4214,{0xb5,0xc4,0x18,0x72,0xe3,0x8f,0xc2,0xa1}};
+#endif
 static constexpr ULONG SILLY_READ_FRAME=CTL_CODE(FILE_DEVICE_UNKNOWN,0x800,METHOD_BUFFERED,FILE_READ_ACCESS);
 struct SillyFrameHeader { uint32_t magic,version,width,height,stride,sequence; };
 static_assert(sizeof(SillyFrameHeader)==24,"Frame wire layout");
