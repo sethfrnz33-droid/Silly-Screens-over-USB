@@ -12,9 +12,11 @@
 #include <arpa/inet.h>
 #include <poll.h>
 #include "audio.h"
+#include "audio_gain.h"
 #include "connect_state.h"
 enum {RATE=24000,FRAMES=480,BYTES=1920,PORT=4779,SLOTS=5};
 static atomic_bool running=false;
+static atomic_uint gainPercent=200;
 static atomic_uint packets=0,drops=0,underruns=0;
 static bool primed=false;
 static atomic_bool connected=false;static atomic_uint initError=0;
@@ -38,7 +40,9 @@ static unsigned queued(void){unsigned n=0;for(unsigned i=0;i<SLOTS;i++)if(wave[i
 static void play(const uint8_t*p){
  if(primed&&!queued()){atomic_fetch_add(&underruns,1);primed=false;ndspChnSetPaused(0,true);}
  for(unsigned i=0;i<SLOTS;i++)if(wave[i].status==NDSP_WBUF_FREE||wave[i].status==NDSP_WBUF_DONE){
-  memcpy(samples+i*BYTES,p,BYTES);DSP_FlushDataCache(samples+i*BYTES,BYTES);ndspChnWaveBufAdd(0,&wave[i]);atomic_fetch_add(&packets,1);if(!primed&&queued()>=3){primed=true;ndspChnSetPaused(0,false);}return;
+  uint8_t *out=samples+i*BYTES;unsigned gain=atomic_load(&gainPercent);
+  if(gain==100)memcpy(out,p,BYTES);else for(unsigned j=0;j<BYTES;j+=2){unsigned raw=(unsigned)p[j]|((unsigned)p[j+1]<<8);int16_t pcm=(int16_t)(raw>=32768?(int32_t)raw-65536:(int32_t)raw);uint16_t boosted=(uint16_t)ss_audio_gain(pcm,gain);out[j]=(uint8_t)boosted;out[j+1]=(uint8_t)(boosted>>8);}
+  DSP_FlushDataCache(samples+i*BYTES,BYTES);ndspChnWaveBufAdd(0,&wave[i]);atomic_fetch_add(&packets,1);if(!primed&&queued()>=3){primed=true;ndspChnSetPaused(0,false);}return;
  }
  atomic_fetch_add(&drops,1);
 }
@@ -77,3 +81,6 @@ bool audio_connected(void){return atomic_load(&connected);}
 unsigned audio_error(void){return atomic_load(&initError);}
 
 unsigned audio_underruns(void){return atomic_load(&underruns);}
+
+unsigned audio_gain(void){return atomic_load(&gainPercent);}
+void audio_set_gain(unsigned percent){atomic_store(&gainPercent,percent<100?100:percent>300?300:percent);}
