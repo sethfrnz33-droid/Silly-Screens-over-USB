@@ -243,6 +243,7 @@ public sealed class MainWindow : Form {
         string com=port.Text.Trim().ToUpperInvariant();if(!Regex.IsMatch(com,@"^COM[0-9]+$")||monitor.SelectedIndex<0){status.Text="Select USB port and monitor";return;}
         NativeDisplay direct=null;
         if(nativeMode.Checked){if(!NativeDisplay.Elevated()){status.Text="Run as administrator for development driver";return;}SyncNative();string name=NativeDisplay.MonitorName();if(native==null||String.IsNullOrEmpty(name)||monitorNames[monitor.SelectedIndex]!=name){status.Text="Native monitor not ready";GuiConsole.WriteLine("Native mode requires the installed IddCx driver, administrator rights and a connected Silly Screens USB device. No legacy capture fallback.");return;}direct=native;}
+        string selectedNativeMonitor=direct==null?"":monitorNames[monitor.SelectedIndex];
         int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,renderWidth=dsResolution.SelectedIndex==2?200:dsResolution.SelectedIndex==1?320:400,cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked,mouse=remoteMouse.Checked,audio=remoteAudio.Checked,hid=remoteHid.Checked;
         if(hid&&MessageBox.Show(this,"Allow the connected 3DS to control the PC gamepad and keyboard? The local Wi-Fi is open; enable only in a trusted environment.","Enable 3DS input",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         if(mouse&&MessageBox.Show(this,"The S3 Wi-Fi is open. Enable PC mouse control only in a trusted environment; a connected client can move/click your mouse. Continue?","Enable remote mouse",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
@@ -254,7 +255,7 @@ public sealed class MainWindow : Form {
                 Type t=EngineLoader.Load(folder);
                 if(GuiConsole.Stopping)return;
                 t.GetMethod("DPI").Invoke(null,null);
-                t.GetField("NativeFrameSource").SetValue(null,direct==null?null:new Func<Bitmap>(direct.Capture));
+                t.GetField("NativeFrameSource").SetValue(null,direct==null?null:new Func<Bitmap>(direct.Capture));EngineLoader.Set(t,"NativeMonitorName",selectedNativeMonitor);
                 GuiConsole.WriteLine(direct==null?"Source: existing Windows monitor":"Source: native IddCx frame interface (no desktop capture)");
                 EngineLoader.Set(t,"Handheld",modeIndex!=1);EngineLoader.Set(t,"HandheldOnly",modeIndex==0);
                 EngineLoader.Set(t,"HandheldHid",hid);EngineLoader.Set(t,"HandheldAudio",audio);EngineLoader.Set(t,"AllowHandheldMouse",mouse);EngineLoader.Set(t,"HandheldWidth",renderWidth);EngineLoader.Set(t,"HandheldFps",df);EngineLoader.Set(t,"HandheldQuality",q);EngineLoader.Set(t,"HandheldBudgetKbps",kbps);
