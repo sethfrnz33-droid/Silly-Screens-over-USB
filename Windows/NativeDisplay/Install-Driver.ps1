@@ -12,6 +12,9 @@ if($LASTEXITCODE -ne 0){throw "PnPUtil failed: $LASTEXITCODE"}
 # Install only the first-party enumerator in an administrator-controlled location.
 $source=Join-Path $PSScriptRoot 'SillyScreensDisplayHost.exe'
 if(!(Test-Path $source)){throw 'Build Windows\Build-SillyScreens.ps1 first; the native display service executable is missing.'}
+$callbackSource=Join-Path $PSScriptRoot 'SillyScreensNativeCallback.dll'
+if(!(Test-Path -LiteralPath $callbackSource)){throw 'Build Windows\Build-SillyScreens.ps1 first; native callback DLL missing.'}
+if((Get-FileHash -LiteralPath $callbackSource -Algorithm SHA256).Hash -ne '537D578884D38B65D84F70AEF3F8A67F46006B2CD883A28B581FA40A7F75A43A'){throw 'Native callback DLL checksum mismatch.'}
 $parent=Join-Path $env:ProgramFiles 'SillyScreens'
 $destination=Join-Path $parent 'NativeDisplay'
 function Protect-Directory([string]$dir){
@@ -46,6 +49,9 @@ if(Test-Path -LiteralPath $exe){
     if((Get-Item -LiteralPath $exe).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing a reparse-point executable.'}
     Remove-Item -LiteralPath $exe -Force
 }
+$callbackDest=Join-Path $destination 'SillyScreensNativeCallback.dll'
+if(Test-Path -LiteralPath $callbackDest){if((Get-Item -LiteralPath $callbackDest).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing reparse-point callback DLL.'};Remove-Item -LiteralPath $callbackDest -Force}
+Copy-Item -LiteralPath $callbackSource -Destination $callbackDest
 Copy-Item -LiteralPath $source -Destination $exe
 if($existing){Set-Service -Name $name -StartupType Automatic}
 else{New-Service -Name $name -BinaryPathName $bin -StartupType Automatic -DisplayName 'Silly Screens USB Display' | Out-Null}
