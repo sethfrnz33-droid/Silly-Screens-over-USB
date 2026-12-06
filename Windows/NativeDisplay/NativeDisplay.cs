@@ -69,6 +69,31 @@ public sealed class NativeDisplay : IDisposable {
     public static bool Elevated(){
         using(WindowsIdentity id=WindowsIdentity.GetCurrent())return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
     }
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern uint CM_Get_Device_ID_List_SizeW(out uint size,string filter,uint flags);
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern uint CM_Get_Device_ID_ListW(string filter,[Out] char[] buffer,uint size,uint flags);
+    public static string FindUsbDevice(){
+        const uint flags=0x101; // CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT
+        for(int attempt=0;attempt<3;attempt++){
+            uint size,rc=CM_Get_Device_ID_List_SizeW(out size,"USB",flags);
+            if(rc!=0)throw new InvalidOperationException("CM_Get_Device_ID_List_SizeW: CR=0x"+rc.ToString("X8"));
+            if(size<2)return null;
+            if(size>1048576)throw new InvalidOperationException("Unexpected USB device list size");
+            char[] buffer=new char[size];
+            rc=CM_Get_Device_ID_ListW("USB",buffer,size,flags);
+            if(rc==0x1A)continue; // CR_BUFFER_SMALL: device list changed
+            if(rc!=0)throw new InvalidOperationException("CM_Get_Device_ID_ListW: CR=0x"+rc.ToString("X8"));
+            var matches=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(string id in new string(buffer).Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries)){
+                if(id.StartsWith("USB\\VID_303A&PID_4005&MI_00\\",StringComparison.OrdinalIgnoreCase)&&IsSillyUsb(id))matches.Add(id);
+            }
+            if(matches.Count>1)throw new InvalidOperationException("Multiple Silly Screens USB devices found; connect one.");
+            foreach(string match in matches)return match;
+            return null;
+        }
+        throw new InvalidOperationException("USB device list changed repeatedly");
+    }
     public static bool IsSillyUsb(string id){
         if(String.IsNullOrEmpty(id)||id.IndexOf("VID_303A",StringComparison.OrdinalIgnoreCase)<0)return false;
         uint node;if(CM_Locate_DevNodeW(out node,id,0)!=0)return false;
@@ -93,11 +118,11 @@ public sealed class NativeDisplay : IDisposable {
         try{
             inst=Marshal.StringToHGlobalUni(HardwareId);ids=Marshal.StringToHGlobalUni(HardwareId+"\0\0");
             desc=Marshal.StringToHGlobalUni("Silly Screens USB Display");
-            if(!ConvertStringSecurityDescriptorToSecurityDescriptor("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;UD)",1,out security,IntPtr.Zero))throw new Win32Exception();
+            if(!ConvertStringSecurityDescriptorToSecurityDescriptor("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;UD)",1,out security,IntPtr.Zero))throw new Win32Exception(Marshal.GetLastWin32Error(),"ConvertStringSecurityDescriptorToSecurityDescriptor failed");
             CreateInfo info=new CreateInfo{Size=(uint)Marshal.SizeOf(typeof(CreateInfo)),Instance=inst,HardwareIds=ids,CompatibleIds=ids,Description=desc,Security=security,Capabilities=11};
             creationResult=int.MinValue;
             int hr=SwDeviceCreate(HardwareId,parent,ref info,0,IntPtr.Zero,callback,IntPtr.Zero,out device);
-            if(hr<0){device=IntPtr.Zero;Marshal.ThrowExceptionForHR(hr);}
+            if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate("+parent+") failed: 0x"+hr.ToString("X8"),hr);}
         }finally{if(security!=IntPtr.Zero)LocalFree(security);if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
     }
     public static string MonitorName(){
