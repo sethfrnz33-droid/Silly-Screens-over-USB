@@ -39,6 +39,8 @@ public static class BrickCapture {
   const int MaxJpeg=24576;
   public static bool LegacyCapture=false;
   public static Func<Bitmap> NativeFrameSource=null;
+  public static string NativeMonitorName="";
+  static Screen SelectedScreen(int monitor){Screen[] screens=Screen.AllScreens;if(NativeFrameSource!=null){foreach(Screen screen in screens)if(screen.DeviceName==NativeMonitorName)return screen;throw new IOException("Native monitor disconnected");}if(monitor<0||monitor>=screens.Length)throw new ArgumentException("Invalid monitor index");return screens[monitor];}
   static bool ReadNative(Graphics graphics,Rectangle target){using(Bitmap frame=NativeFrameSource()){if(frame==null)return false;graphics.DrawImage(frame,target,new Rectangle(0,0,frame.Width,frame.Height),GraphicsUnit.Pixel);return true;}}
   public static volatile bool ShowCursor=true;
   // The GUI owns its explicit FPS/cursor controls; legacy launchers still restore both from NVS.
@@ -541,7 +543,7 @@ public static class BrickCapture {
   }
   static void CaptureHandheld(HandheldLatest latest,int monitor,bool stretch){
     try{
-      Rectangle b=Screen.AllScreens[monitor].Bounds;ImageCodecInfo codec=null;
+      Rectangle b=SelectedScreen(monitor).Bounds;ImageCodecInfo codec=null;
       foreach(var c in ImageCodecInfo.GetImageEncoders())if(c.FormatID==ImageFormat.Jpeg.Guid){codec=c;break;}
       if(codec==null)throw new IOException("Windows JPEG encoder unavailable");
       int W=HandheldWidth==200?200:HandheldWidth==320?320:400,H=W*3/5;
@@ -675,9 +677,7 @@ public static class BrickCapture {
     }finally{if(dest!=IntPtr.Zero)g.ReleaseHdc(dest);ReleaseDC(IntPtr.Zero,screen);}
   }
   static void Capture(Latest latest,int monitor,bool stretch) {
-    Screen[] screens=Screen.AllScreens;
-    if(monitor<0||monitor>=screens.Length) throw new ArgumentException("Invalid monitor index");
-    Rectangle b=screens[monitor].Bounds;
+    Rectangle b=SelectedScreen(monitor).Bounds;
       using(var full=new Bitmap(b.Width,b.Height,PixelFormat.Format32bppRgb))
       using(var fg=Graphics.FromImage(full)) {
        while(!latest.Stop){int mode=Mode,W=Widths[mode],H=Heights[mode],N=W*H*3/4;
