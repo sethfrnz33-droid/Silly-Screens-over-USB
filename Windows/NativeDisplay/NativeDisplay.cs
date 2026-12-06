@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.ServiceProcess;
 using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32.SafeHandles;
@@ -22,8 +23,10 @@ public sealed class NativeDisplay : IDisposable {
     SafeFileHandle file;
     volatile int creationResult=int.MinValue;
     readonly Created callback;
-    bool disposed;
-    public NativeDisplay(){callback=OnCreated;}
+    bool disposed;readonly bool readerOnly;
+    public NativeDisplay():this(false){}
+    public NativeDisplay(bool reader){readerOnly=reader;callback=OnCreated;}
+    public static bool ServiceRunning(){try{using(var service=new ServiceController("SillyScreensDisplayHost"))return service.Status==ServiceControllerStatus.Running;}catch(InvalidOperationException){return false;}catch(Win32Exception){return false;}}
     public bool CreatedDevice { get { return device!=IntPtr.Zero; } }
     public int CreationResult { get { return creationResult; } }
 
@@ -83,6 +86,7 @@ public sealed class NativeDisplay : IDisposable {
     void OnCreated(IntPtr h,int result,IntPtr context,IntPtr instance){creationResult=result;}
     public void Attach(string parent){
         if(disposed)throw new ObjectDisposedException("NativeDisplay");
+        if(readerOnly)throw new InvalidOperationException("Frame reader cannot enumerate a device.");
         if(CreatedDevice)return;
         if(!Elevated())throw new InvalidOperationException("Native display requires an administrator session for the development driver.");
         IntPtr inst=IntPtr.Zero,ids=IntPtr.Zero,desc=IntPtr.Zero,security=IntPtr.Zero;
@@ -127,7 +131,7 @@ public sealed class NativeDisplay : IDisposable {
     }
     public Bitmap Capture(){
         lock(gate){
-            if(disposed||!CreatedDevice||!OpenInterface())return null;
+            if(disposed||(!readerOnly&&!CreatedDevice)||!OpenInterface())return null;
             uint n;if(!DeviceIoControl(file,ReadFrame,IntPtr.Zero,0,wire,(uint)wire.Length,out n,IntPtr.Zero)){
                 int error=Marshal.GetLastWin32Error();
                 if(error!=21){file.Dispose();file=null;}return null;
