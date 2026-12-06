@@ -13,15 +13,16 @@
 #include <poll.h>
 #include "audio.h"
 #include "connect_state.h"
-enum {RATE=24000,FRAMES=480,BYTES=1920,PORT=4779,SLOTS=3};
+enum {RATE=24000,FRAMES=480,BYTES=1920,PORT=4779,SLOTS=5};
 static atomic_bool running=false;
-static atomic_uint packets=0,drops=0;
+static atomic_uint packets=0,drops=0,underruns=0;
+static bool primed=false;
 static atomic_bool connected=false;static atomic_uint initError=0;
 static Thread worker;
 static uint8_t *samples;
 static ndspWaveBuf wave[SLOTS];
 static bool again(void){return errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR;}
-static void clearAudio(void){ndspChnWaveBufClear(0);for(unsigned i=0;i<SLOTS;i++){memset(&wave[i],0,sizeof(wave[i]));wave[i].data_vaddr=samples+i*BYTES;wave[i].nsamples=FRAMES;}}
+static void clearAudio(void){ndspChnWaveBufClear(0);ndspChnSetPaused(0,true);primed=false;for(unsigned i=0;i<SLOTS;i++){memset(&wave[i],0,sizeof(wave[i]));wave[i].data_vaddr=samples+i*BYTES;wave[i].nsamples=FRAMES;}}
 static bool readPacket(int fd,uint8_t*p){
  unsigned pos=0;uint64_t last=osGetTime();
  while(atomic_load(&running)&&(!pos||osGetTime()-last<1000)){
@@ -33,9 +34,11 @@ static bool readPacket(int fd,uint8_t*p){
  return false;
 }
 static bool ack(int fd){uint8_t a='A';uint64_t start=osGetTime();while(atomic_load(&running)&&osGetTime()-start<200){int n=send(fd,&a,1,0);if(n==1)return true;if(n==0||!again())return false;svcSleepThread(1000000LL);}return false;}
+static unsigned queued(void){unsigned n=0;for(unsigned i=0;i<SLOTS;i++)if(wave[i].status==NDSP_WBUF_QUEUED||wave[i].status==NDSP_WBUF_PLAYING)n++;return n;}
 static void play(const uint8_t*p){
+ if(primed&&!queued()){atomic_fetch_add(&underruns,1);primed=false;ndspChnSetPaused(0,true);}
  for(unsigned i=0;i<SLOTS;i++)if(wave[i].status==NDSP_WBUF_FREE||wave[i].status==NDSP_WBUF_DONE){
-  memcpy(samples+i*BYTES,p,BYTES);DSP_FlushDataCache(samples+i*BYTES,BYTES);ndspChnWaveBufAdd(0,&wave[i]);atomic_fetch_add(&packets,1);return;
+  memcpy(samples+i*BYTES,p,BYTES);DSP_FlushDataCache(samples+i*BYTES,BYTES);ndspChnWaveBufAdd(0,&wave[i]);atomic_fetch_add(&packets,1);if(!primed&&queued()>=3){primed=true;ndspChnSetPaused(0,false);}return;
  }
  atomic_fetch_add(&drops,1);
 }
@@ -62,7 +65,7 @@ bool audio_start(void){
  Result result=ndspInit();atomic_store(&initError,(unsigned)result);if(R_FAILED(result))return false;
  samples=linearAlloc(SLOTS*BYTES);if(!samples){atomic_store(&initError,0xffffffffu);ndspExit();return false;}
  ndspSetOutputMode(NDSP_OUTPUT_STEREO);ndspChnReset(0);ndspChnSetInterp(0,NDSP_INTERP_LINEAR);ndspChnSetRate(0,RATE);ndspChnSetFormat(0,NDSP_FORMAT_STEREO_PCM16);
- float mix[12]={1.0f,1.0f};ndspChnSetMix(0,mix);clearAudio();atomic_store(&packets,0);atomic_store(&drops,0);atomic_store(&running,true);
+ float mix[12]={1.0f,1.0f};ndspChnSetMix(0,mix);clearAudio();atomic_store(&packets,0);atomic_store(&drops,0);atomic_store(&underruns,0);atomic_store(&running,true);
  worker=threadCreate(run,NULL,16384,0x2f,0,false);if(!worker){atomic_store(&initError,0xfffffffeu);atomic_store(&running,false);ndspExit();linearFree(samples);samples=NULL;return false;}return true;
 }
 void audio_stop(void){if(!worker)return;atomic_store(&running,false);threadJoin(worker,U64_MAX);threadFree(worker);worker=NULL;atomic_store(&connected,false);ndspExit();linearFree(samples);samples=NULL;}
@@ -72,3 +75,5 @@ unsigned audio_drops(void){return atomic_load(&drops);}
 
 bool audio_connected(void){return atomic_load(&connected);}
 unsigned audio_error(void){return atomic_load(&initError);}
+
+unsigned audio_underruns(void){return atomic_load(&underruns);}
