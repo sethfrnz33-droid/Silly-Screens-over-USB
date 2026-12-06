@@ -13,7 +13,12 @@ CatalogFile=SillyScreensDisplay.cat
 DriverVer= ; TODO: set DriverVer in stampinf property pages
 
 [Manufacturer]
-%ManufacturerName%=Standard,NT$ARCH$.10.0...22000
+%ManufacturerName%=Standard,NT$ARCH$.10.0...19041,NT$ARCH$.10.0...22000
+
+; Windows 10 2004 through 22H2: WUDFRd.inf is not present.
+[Standard.NT$ARCH$.10.0...19041]
+%DeviceName%=Win10_Install, Root\SillyScreensDisplay
+%DeviceName%=Win10_Install, SillyScreensDisplay
 
 [Standard.NT$ARCH$.10.0...22000]
 %DeviceName%=MyDevice_Install, Root\SillyScreensDisplay ; TODO: edit hw-id, this hardware id is used by Visual Studio remote debugging
@@ -51,6 +56,27 @@ UmdfService=SillyScreensDisplay,SillyScreensDisplay_Install
 UmdfServiceOrder=SillyScreensDisplay
 UmdfKernelModeClientPolicy = AllowKernelModeClients
 
+[Win10_Install.NT]
+CopyFiles=UMDriverCopy
+
+[Win10_Install.NT.hw]
+AddReg=MyDevice_HardwareDeviceSettings
+
+[Win10_Install.NT.Services]
+AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[Win10_Install.NT.Wdf]
+UmdfService=SillyScreensDisplay,SillyScreensDisplay_Install
+UmdfServiceOrder=SillyScreensDisplay
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+
+[WUDFRD_ServiceInstall]
+DisplayName=%WudfRdDisplayName%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\WUDFRd.sys
+
 [SillyScreensDisplay_Install]
 UmdfLibraryVersion=$UMDFVERSION$
 ServiceBinary=%12%\UMDF\SillyScreensDisplay.dll
@@ -65,6 +91,7 @@ SillyScreensDisplay.dll
 ; =================== Generic ==================================
 
 [Strings]
+WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"
 ManufacturerName="Silly Screens" ; TODO: Replace with your manufacturer name
 DiskName = "SillyScreensDisplay Installation Disk" ; TODO: Replace with driver disk name
 DeviceName="Silly Screens USB Display" ; TODO: Replace with correct device name
