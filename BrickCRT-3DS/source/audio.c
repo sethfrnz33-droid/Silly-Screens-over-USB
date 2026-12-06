@@ -23,7 +23,7 @@ static bool again(void){return errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR;}
 static void clearAudio(void){ndspChnWaveBufClear(0);for(unsigned i=0;i<SLOTS;i++){memset(&wave[i],0,sizeof(wave[i]));wave[i].data_vaddr=samples+i*BYTES;wave[i].nsamples=FRAMES;}}
 static bool readPacket(int fd,uint8_t*p){
  unsigned pos=0;uint64_t last=osGetTime();
- while(atomic_load(&running)&&osGetTime()-last<1000){
+ while(atomic_load(&running)&&(!pos||osGetTime()-last<1000)){
   int n=recv(fd,p+pos,BYTES-pos,0);
   if(n>0){pos+=(unsigned)n;last=osGetTime();if(pos==BYTES)return true;}
   else if(n==0||!again())return false;

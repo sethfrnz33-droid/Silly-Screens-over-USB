@@ -103,14 +103,14 @@ public sealed class MainWindow : Form {
     string crtValue = "--", dsValue = "--";
     public MainWindow() {
         Text = "Silly Screens"; StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1120,780); MinimumSize = new Size(1050,690);
+        ClientSize = new Size(1120,820); MinimumSize = new Size(1050,740);
         Font = new Font("Segoe UI",9F); AutoScaleMode = AutoScaleMode.Font;
         BackColor = Color.FromArgb(24,26,30); ForeColor = Color.FromArgb(235,238,242);
         LoadPrefs();
         var layout = new TableLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(18), ColumnCount=1, RowCount=6 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,78));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,108));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,142));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,138));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,68));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));

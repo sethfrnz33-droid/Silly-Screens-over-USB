@@ -86,7 +86,7 @@ void logStatus(const char *msg){Serial0.println(msg);}
 void startAP(){
   lastAP=millis();apReady=startNativeAP(LINK_SSID);
   if(apReady)apnet::start();
-  logStatus(apReady?"R53 IDF open AP 192.168.83.1 | DHCP .100+ | CRT .2":"R47 S3 AP start FAILED");
+  logStatus(apReady?"R54 IDF open AP 192.168.83.1 | DHCP .100+ | CRT .2":"R47 S3 AP start FAILED");
 }
 bool writeCDC(const uint8_t *p,size_t n){
   uint32_t start=millis();
@@ -317,16 +317,16 @@ void setup(){
   uint32_t flash=0;esp_flash_get_size(nullptr,&flash);
   psramFlags=1|2|16|32;
   if(esp_psram_is_initialized())psramFlags|=4|8;
-  Serial0.printf("R53 IDF %s | flash %u bytes | PSRAM physical %u | heap %u bytes\n",esp_get_idf_version(),unsigned(flash),unsigned(esp_psram_get_size()),unsigned(videomem::totalExternal()));
+  Serial0.printf("R54 IDF %s | flash %u bytes | PSRAM physical %u | heap %u bytes\n",esp_get_idf_version(),unsigned(flash),unsigned(esp_psram_get_size()),unsigned(videomem::totalExternal()));
   if(!esp_psram_is_initialized()||esp_psram_get_size()<8*1024*1024){Serial0.println("FATAL: N16R8 8 MiB PSRAM missing; verify module marking/config before streaming");for(;;)delay(1000);}
   // Allocate the CRT forwarding ring in PSRAM before Wi-Fi, never consume
   // internal DMA/network RAM for this large optional buffer.
   forwardQueue.init(videomem::external(FORWARD_CAPACITY),FORWARD_CAPACITY);
-  Serial0.printf("R53 PSRAM free %u KiB | CRT forwarding ring %u bytes\n",(unsigned)(videomem::freeExternal()/1024),(unsigned)forwardQueue.capacity);
+  Serial0.printf("R54 PSRAM free %u KiB | CRT forwarding ring %u bytes\n",(unsigned)(videomem::freeExternal()/1024),(unsigned)forwardQueue.capacity);
   // Native CDC: 256 KiB PSRAM receive ring, endpoint backpressure, no Arduino callbacks.
   rxCapacity=Serial.begin(256*1024,disconnectEpoch);
   if(!rxCapacity){Serial0.println("FATAL: USB ingress initialization failed");for(;;)delay(1000);}
-  Serial0.printf("R53 native CDC | queue %u | boot reset reason %d | heap %u\n",(unsigned)rxCapacity,(int)esp_reset_reason(),(unsigned)internalFree());
+  Serial0.printf("R54 native CDC | queue %u | boot reset reason %d | heap %u\n",(unsigned)rxCapacity,(int)esp_reset_reason(),(unsigned)internalFree());
   loadSettings();startAP();heartbeat();
 #ifndef BRICK_HOST_TEST
   guardArmed=xTaskCreate(usbSupervisor,"usb-recovery",2048,nullptr,2,nullptr)==pdPASS;
