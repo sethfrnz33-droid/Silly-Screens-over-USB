@@ -74,7 +74,10 @@ void drainUSB(){
   uint32_t start=millis();size_t drained=0;
   while(Serial.available()>0&&drained<rxCapacity&&millis()-start<250){
     size_t n=Serial.read(data,min(sizeof(data),size_t(Serial.available())));
-    if(!n||n>sizeof(data))break;drained+=n;heartbeat();yield();
+    if(!n||n>sizeof(data)){break;}
+    drained+=n;
+    heartbeat();
+    yield();
   }
 }
 void clearUSB(){drainUSB();tud_cdc_n_write_clear(0);}
@@ -205,7 +208,13 @@ bool openCRT(){
 // no USB-only credits or frame-sized blocking reads. The host bounds the
 // outstanding bytes below the allocated CDC queue; overflow aborts the session.
 static bool dsPart(const uint8_t*p,size_t n,bool end){
- if(!ds::part(p,n,end))return false;if(end){uint8_t a[5]={'J'};display32::put(a+1,ds::inputSeq);if(!writeCDC(a,5)){fault="USBT";return false;}return true;}return true;
+ if(!ds::part(p,n,end)){return false;}
+ if(end){
+   uint8_t a[5]={'J'};
+   display32::put(a+1,ds::inputSeq);
+   if(!writeCDC(a,5)){fault="USBT";return false;}
+ }
+ return true;
 }
 void stream(){
   uint32_t report=millis(),last=report,bytes=0,started=0,lastYield=micros();
@@ -350,7 +359,8 @@ void loop(){
       if(dsEnabled&&!ds::start()){writeCDC((const uint8_t*)"NOMEM3DS",8);}
       else if(dsOnly){if(writeCDC((const uint8_t*)"DS45OK!!",8)){recovery.opened();stream();}}
       else if(openCRT()){stream();}else{writeCDC((const uint8_t*)openError,8);logStatus(openError);}
-      if(dsEnabled)ds::stop();dsEnabled=dsOnly=false;
+      if(dsEnabled){ds::stop();}
+      dsEnabled=dsOnly=false;
       sessionActive=false;crt.stop();drainUSB();break;
     }
   }
