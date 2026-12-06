@@ -718,7 +718,8 @@ public static class BrickCapture {
           if(!HandheldOnly)Console.WriteLine("USB complete-frame write {0:F1} ms | frames sent {1}",usbWriteMs/Math.Max(1,sentFrames),sentFrames);
           if(!HandheldOnly)Console.WriteLine("Stages | TCP send busy {0}% | S3 USB queue peak {1} bytes | CRT parse+render {2:F1} ms | render {3:F1} ms | RSSI {4} dBm | CRT heap {5} KiB | S3 heap {6}/{7} KiB (current/min)",tcpBusy,queuePeak,crtParse,crtRender,crtRssi,crtHeap,s3Heap,s3MinHeap);
           if(handheld!=null){
-            Console.WriteLine("S3 memory | PSRAM {0}/{6} KiB free/total | CRT queue {1}/{2} bytes (current/peak) | reset reason {3} | 3DS credit {4}/{5}",psramKiB,crtQueued,crtQueuePeak,s3Reset,dsUsedCredit,dsCredit,psramTotalKiB);
+            if(HandheldOnly)Console.WriteLine("S3 memory | PSRAM {0}/{1} KiB free/total | reset reason {2} | 3DS credit {3}/{4}",psramKiB,psramTotalKiB,s3Reset,dsUsedCredit,dsCredit);
+            else Console.WriteLine("S3 memory | PSRAM {0}/{6} KiB free/total | CRT queue {1}/{2} bytes (current/peak) | reset reason {3} | 3DS credit {4}/{5}",psramKiB,crtQueued,crtQueuePeak,s3Reset,dsUsedCredit,dsCredit,psramTotalKiB);
             Console.WriteLine("3DS timing | S3 TCP write {0} ms | 3DS receive {1} ms (body {2}) | decode {3} ms | render {4} ms",sendTiming,clientTiming&255,clientTiming>>24,(clientTiming>>8)&255,(clientTiming>>16)&255);
             Console.WriteLine("PSRAM init flags 0x{0:X2} (board=1, support=2, found=4, init OK=8, boot init=16, octal=32, quad=64)",psramFlags);
             Console.WriteLine("3DS USB | queue peak {0} bytes | S3 heap {1}/{2} KiB (current/min) | pending age {3} ms",queuePeak,s3Heap,s3MinHeap,dsPending==0?0:NowMs()-dsSentAt);
