@@ -36,6 +36,8 @@ public static class BrickCapture {
   const int MaxJpeg=24576;
   public static bool LegacyCapture=false;
   public static volatile bool ShowCursor=true;
+  // The GUI owns its explicit FPS/cursor controls; legacy launchers still restore both from NVS.
+  public static bool UseLaunchCaptureSettings=false;
   public static int Window=2;
   public static volatile int CaptureFps=75;
   public static double Gamma=1.25;
@@ -252,7 +254,7 @@ public static class BrickCapture {
     if(magic=="BS32"){
       int z=(int)Get32(b,4),x=unchecked((int)Get32(b,8)),y=unchecked((int)Get32(b,12)),g=(int)Get32(b,16),f=(int)Get32(b,20),c=(int)Get32(b,24);
       if(z<25||z>400||x< -256||x>256||y< -192||y>192||g<50||g>250||f<1||f>120||!ValidFlags(c))throw new IOException("Invalid saved S3 settings");
-      View=new Geometry(z,x,y);Gamma=g/100.0;Tone=BuildTone(Gamma);CaptureFps=(c&264)==0?Math.Max(f,CaptureFps):f;ShowCursor=(c&1)!=0;if((c&256)!=0){Mode=(c>>1)&7;Profile=(c>>4)&3;}else{Mode=4;Profile=1;}
+      View=new Geometry(z,x,y);Gamma=g/100.0;Tone=BuildTone(Gamma);if(!UseLaunchCaptureSettings){CaptureFps=(c&264)==0?Math.Max(f,CaptureFps):f;ShowCursor=(c&1)!=0;}if((c&256)!=0){Mode=(c>>1)&7;Profile=(c>>4)&3;}else{Mode=4;Profile=1;}
       if((c&256)!=0){Quant=(c&0x7fe00)==0?new Quantizer(0,0,0):new Quantizer((c>>9)&3,((c>>11)&15)*5,((c>>15)&15)*5);}else{dirty=true;changedAt=NowMs();}
     }
     PrintSettings(magic=="BS32"?"restored from S3 flash":"no saved S3 settings; using launch defaults");
