@@ -8,3 +8,5 @@ unsigned audio_drops(void);
 
 bool audio_connected(void);
 unsigned audio_error(void);
+
+unsigned audio_underruns(void);
