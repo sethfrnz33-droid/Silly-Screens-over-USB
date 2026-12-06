@@ -35,7 +35,7 @@ public static class BrickCapture {
   static string DsIP(uint ip){return ip==0?"none":String.Format("{0}.{1}.{2}.{3}",ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255);}
   static long dsCaptured=0,dsSkipped=0;static int dsJpegSize=0,dsActualQuality=65;
   static volatile int dsObservedFps=30;
-  static int dsBytes=0,dsUploaded=0;static long dsSentAt=0;
+  static int dsBytes=0,dsUploaded=0;static long dsSentAt=0,dsLastUpload=0;
   const int MaxJpeg=24576;
   public static bool LegacyCapture=false;
   public static volatile bool ShowCursor=true;
@@ -551,7 +551,7 @@ public static class BrickCapture {
         int quality=HandheldQuality;
         while(!latest.Stop){
           if(!dsConnected){lock(latest.Gate){latest.Jpeg=null;}Thread.Sleep(50);continue;}
-          var timer=Stopwatch.StartNew();int budget=Math.Max(2500,Math.Min(MaxJpeg,HandheldBudgetKbps*1000/8/Math.Max(20,Math.Min(HandheldFps,dsObservedFps+8))));Rectangle target=ApplyGeometry(basis,View,W,H);g.Clear(Color.Black);
+          var timer=Stopwatch.StartNew();int budget=Math.Max(1800,Math.Min(MaxJpeg,HandheldBudgetKbps*1000/8/Math.Max(20,Math.Min(HandheldFps,dsObservedFps+4))));Rectangle target=ApplyGeometry(basis,View,W,H);g.Clear(Color.Black);
           if(LegacyCapture||!DirectCapture(g,b,target)){fg.CopyFromScreen(b.Location,Point.Empty,b.Size,CopyPixelOperation.SourceCopy);g.DrawImage(full,target,new Rectangle(0,0,b.Width,b.Height),GraphicsUnit.Pixel);}
           if(ShowCursor){var bd=image.LockBits(new Rectangle(0,0,W,H),ImageLockMode.ReadWrite,PixelFormat.Format32bppRgb);try{for(int y=0;y<H;y++)Marshal.Copy(IntPtr.Add(bd.Scan0,y*bd.Stride),pixels,y*W*4,W*4);DrawCursor(pixels,b,target,W,H);for(int y=0;y<H;y++)Marshal.Copy(pixels,y*W*4,IntPtr.Add(bd.Scan0,y*bd.Stride),W*4);}finally{image.UnlockBits(bd);}}
           rg.CompositingMode=CompositingMode.SourceCopy;rg.InterpolationMode=InterpolationMode.NearestNeighbor;
@@ -568,10 +568,13 @@ public static class BrickCapture {
   }
   static void SendHandheld(SerialPort usb,HandheldLatest latest,Queue<Pending> pending){
     if(!dsConnected||dsPending!=0||latest==null||!creditKnown||dsCredit==dsUsedCredit)return;
+    // Keep newest capture, but avoid flooding the bridge with frames the handheld cannot display.
+    int uploadFps=Math.Max(12,Math.Min(HandheldFps,dsObservedFps+4));
+    if(NowMs()-dsLastUpload<1000/uploadFps)return;
     int queued=0;foreach(Pending p in pending)queued+=p.Bytes;
     byte[] jpg;lock(latest.Gate){if(latest.Error!=null)throw new IOException("3DS capture failed",latest.Error);jpg=latest.Jpeg;if(jpg==null||queued+jpg.Length+12>MaxOutstanding)return;latest.Jpeg=null;}
     byte[] wire=new byte[12+jpg.Length];wire[0]=66;wire[1]=68;wire[2]=52;wire[3]=53;uint id=++dsSeq;if(id==0)id=++dsSeq;Put32(wire,4,id);Put32(wire,8,(uint)jpg.Length);Buffer.BlockCopy(jpg,0,wire,12,jpg.Length);
-    dsUsedCredit=dsCredit;dsPending=id;dsBytes=wire.Length;dsSentAt=NowMs();WriteUSB(usb,wire,"3DS JPEG upload");
+    dsUsedCredit=dsCredit;dsPending=id;dsBytes=wire.Length;dsLastUpload=dsSentAt=NowMs();WriteUSB(usb,wire,"3DS JPEG upload");
   }
   static void WaitHandheld(SerialPort usb,Queue<Pending> pending,ref int displayed,ref long bytes){
     while(dsPending!=0){if(NowMs()-dsSentAt>9000)throw new IOException("3DS upload ACK timed out");if(usb.BytesToRead<5){Thread.Sleep(2);continue;}byte[] m=ReadRecord(usb,1000);if(!Diagnostic(m))AcceptAck(m,pending,ref displayed,ref bytes);}
@@ -580,7 +583,7 @@ public static class BrickCapture {
     var latest=new Latest();
     var worker=new Thread(delegate(){try{Capture(latest,monitor,stretch);}catch(Exception e){lock(latest.Gate){latest.Error=e;}latest.Ready.Set();}});
     worker.IsBackground=true;if(!HandheldOnly)worker.Start();
-    ReleaseMouse();mouseAt=0;dsAudioOnline=false;dsConnected=false;dsSeq=dsPending=dsCredit=dsUsedCredit=0;dsObservedFps=30;psramFlags=clientTiming=sendTiming=0;creditKnown=memKnown=false;psramKiB=psramTotalKiB=crtQueued=crtQueuePeak=s3Reset=0;dsBytes=dsUploaded=0;dsDiag=false;dsDiagAt=0;dsStage=dsStations=dsFailure=dsPeer=dsRequests=dsReceived=dsPublished=dsDelivered=dsDecoded=dsBad=dsLastSeq=0;dsErr=0;netFlags=netLeases=netIP=netDNS=netHTTP=0;dsCaptured=dsSkipped=0;dsJpegSize=0;
+    ReleaseMouse();mouseAt=0;dsLastUpload=0;dsAudioOnline=false;dsConnected=false;dsSeq=dsPending=dsCredit=dsUsedCredit=0;dsObservedFps=30;psramFlags=clientTiming=sendTiming=0;creditKnown=memKnown=false;psramKiB=psramTotalKiB=crtQueued=crtQueuePeak=s3Reset=0;dsBytes=dsUploaded=0;dsDiag=false;dsDiagAt=0;dsStage=dsStations=dsFailure=dsPeer=dsRequests=dsReceived=dsPublished=dsDelivered=dsDecoded=dsBad=dsLastSeq=0;dsErr=0;netFlags=netLeases=netIP=netDNS=netHTTP=0;dsCaptured=dsSkipped=0;dsJpegSize=0;
     HandheldLatest handheld=null;Thread dsWorker=null;
     if(Handheld||HandheldOnly){handheld=new HandheldLatest();dsWorker=new Thread(delegate(){CaptureHandheld(handheld,monitor,stretch);});dsWorker.IsBackground=true;dsWorker.Start();}
     Wasapi54 audio=null;Thread audioWorker=null;
@@ -589,7 +592,7 @@ public static class BrickCapture {
     var pending=new Queue<Pending>();byte[] previous=null;int displayed=0;uint seq=0;long bytes=0;
     uint previousDisplayed=0;bool displayBaseline=false;var stats=Stopwatch.StartNew();usbWriteMs=0;sentFrames=0;crtParse=crtRender=-1;tcpBusy=queuePeak=crtHeap=s3Heap=s3MinHeap=-1;
     Help();
-    if(handheld!=null)Console.WriteLine("3DS DIAG: open SSID BrickCRT-R18 | AP 192.168.83.1:4778 | DHCP .100+ | start 3DS Silly Screens R54 app for Game mode / reduced resolutions");else Console.WriteLine("3DS mode OFF: use Start-CRT-and-3DS.cmd or Start-3DS-Only.cmd to enable it.");
+    if(handheld!=null)Console.WriteLine("3DS DIAG: open SSID BrickCRT-R18 | AP 192.168.83.1:4778 | DHCP .100+ | start 3DS Silly Screens R56 app for Game mode / reduced resolutions");else Console.WriteLine("3DS mode OFF: use Start-CRT-and-3DS.cmd or Start-3DS-Only.cmd to enable it.");
     try{
       while(true){
         if(mouseButtons!=0&&NowMs()-mouseAt>250)ReleaseMouse();
@@ -611,8 +614,8 @@ public static class BrickCapture {
         while(usb.BytesToRead>=5){byte[] m=ReadRecord(usb,1000);if(!Diagnostic(m))AcceptAck(m,pending,ref displayed,ref bytes);}
         if(dsPending!=0&&NowMs()-dsSentAt>3500)throw new IOException("3DS upload ACK timed out");
         if(handheld!=null&&dsDiag&&NowMs()-dsDiagAt>5000)throw new IOException("S3 telemetry stalled; restarting USB session");
-        if(handheld!=null){lock(handheld.Gate){if(handheld.Error!=null)throw new IOException("3DS capture failed",handheld.Error);}SendHandheld(usb,handheld,pending);}
         if(audio!=null){if(audio.Error!=null&&!audio.Reported){Console.WriteLine("Audio unavailable: "+audio.Error.Message);audio.Reported=true;}byte[] pcm=audio.Take();if(dsAudioOnline&&pcm!=null){int outstanding=dsBytes;foreach(Pending item in pending)outstanding+=item.Bytes;if(outstanding+1932<=MaxOutstanding){byte[] wire=new byte[1932];wire[0]=66;wire[1]=65;wire[2]=53;wire[3]=52;Put32(wire,4,++audioSeq);Put32(wire,8,1920);Buffer.BlockCopy(pcm,0,wire,12,1920);WriteUSB(usb,wire,"3DS audio upload");}}}
+        if(handheld!=null){lock(handheld.Gate){if(handheld.Error!=null)throw new IOException("3DS capture failed",handheld.Error);}SendHandheld(usb,handheld,pending);}
         // A full CRT window must not block 3DS credits, USB ACK draining or diagnostics.
         if(pending.Count>0&&NowMs()-pending.Peek().SentAt>9000)throw new IOException("CRT display ACK timed out after USB write completed");
         bool sentCrt=false;
