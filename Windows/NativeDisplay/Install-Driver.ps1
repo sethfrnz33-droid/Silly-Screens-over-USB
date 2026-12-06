@@ -8,7 +8,14 @@ if(!(Test-Path $cat)){throw 'Missing signed driver catalog. Build and sign the p
 $signature=Get-AuthenticodeSignature $cat
 if($signature.Status -ne 'Valid'){throw "Driver catalog is not trusted: $($signature.Status). No security settings will be changed."}
 & pnputil.exe /add-driver $Inf /install
-if($LASTEXITCODE -ne 0){throw "PnPUtil failed: $LASTEXITCODE"}
+$pnpResult=$LASTEXITCODE
+if($pnpResult -eq 259){
+    # ERROR_NO_MORE_ITEMS: package staged, but no applicable upgrade.
+    # Service installation must also work before the USB device is connected.
+    Write-Host 'No applicable driver upgrade; continuing with service installation.'
+}elseif($pnpResult -eq 3010){
+    Write-Warning 'Driver installation requires a Windows restart.'
+}elseif($pnpResult -ne 0){throw "PnPUtil failed: $pnpResult"}
 # Install only the first-party enumerator in an administrator-controlled location.
 $source=Join-Path $PSScriptRoot 'SillyScreensDisplayHost.exe'
 if(!(Test-Path $source)){throw 'Build Windows\Build-SillyScreens.ps1 first; the native display service executable is missing.'}
