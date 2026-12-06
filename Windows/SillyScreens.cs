@@ -87,6 +87,9 @@ public sealed class MainWindow : Form {
     readonly string prefs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SillyScreens","settings.txt");
     readonly ComboBox port = new ComboBox(), monitor = new ComboBox(), mode = new ComboBox(), dsResolution = new ComboBox();
     readonly Button displayModes = new Button();
+    readonly CheckBox nativeMode=new CheckBox();
+    readonly Dictionary<string,string> sillyPorts=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+    NativeDisplay native;string nativeParent,nativePort;bool refreshing;int nativeRetryAt;
     bool devicesDirty; int deviceRefreshAt;
     readonly NumericUpDown crtFps = new NumericUpDown(), dsFps = new NumericUpDown(), quality = new NumericUpDown(), budget = new NumericUpDown();
     readonly CheckBox cursor = new CheckBox(), stretch = new CheckBox(), remoteMouse = new CheckBox(), remoteAudio = new CheckBox(), remoteHid = new CheckBox();
@@ -139,6 +142,9 @@ public sealed class MainWindow : Form {
         stretch.Text="Stretch";stretch.Checked=Read("stretch","0")=="1";stretch.AutoSize=true;stretch.Margin=new Padding(0,26,8,0);
         settings.Controls.Add(cursor);settings.Controls.Add(stretch);remoteMouse.Text="3DS mouse";remoteMouse.AutoSize=true;remoteMouse.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteMouse);remoteAudio.Text="3DS audio";remoteAudio.AutoSize=true;remoteAudio.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteAudio);remoteHid.Text="3DS gamepad / keyboard";remoteHid.AutoSize=true;remoteHid.Margin=new Padding(0,26,8,0);settings.Controls.Add(remoteHid);
         Button gamingPreset=new Button();StyleButton(gamingPreset,"Low latency",110);gamingPreset.Click+=delegate { dsResolution.SelectedIndex=2;dsFps.Value=60;quality.Value=40;budget.Value=1200; };settings.Controls.Add(gamingPreset);locked.Add(gamingPreset);
+        nativeMode.Text="Native USB display";nativeMode.AutoSize=true;nativeMode.Margin=new Padding(0,26,8,0);nativeMode.Checked=Read("nativeDisplay",NativeDisplay.Elevated()?"1":"0")=="1";settings.Controls.Add(nativeMode);locked.Add(nativeMode);
+        nativeMode.CheckedChanged+=delegate{if(!refreshing)RefreshDevices();};
+        port.SelectedIndexChanged+=delegate{if(!refreshing)SyncNative();};
         StyleButton(start,"Start",86);start.BackColor=Color.FromArgb(47,103,160);start.Click+=delegate { StartStream(); };settings.Controls.Add(start);
         StyleButton(stop,"Stop",86);stop.Enabled=false;stop.Click+=delegate { RequestStop(); };settings.Controls.Add(stop);
         layout.Controls.Add(settings,0,2);
@@ -163,8 +169,13 @@ public sealed class MainWindow : Form {
         log.Multiline=true;log.ReadOnly=true;log.Dock=DockStyle.Fill;log.WordWrap=false;log.ScrollBars=ScrollBars.Both;log.BackColor=Color.FromArgb(17,19,22);log.ForeColor=Color.FromArgb(204,211,220);log.Font=new Font("Consolas",9F);log.BorderStyle=BorderStyle.FixedSingle;
         details.Controls.Add(log,0,1);layout.Controls.Add(details,0,5);
         locked.AddRange(new Control[]{port,monitor,mode,refresh,displayModes,dsResolution,crtFps,dsFps,quality,budget,cursor,stretch,remoteMouse,remoteAudio,remoteHid});
-        RefreshDevices();timer.Interval=150;timer.Tick+=delegate{ DrainLog(); if(devicesDirty&&(worker==null||!worker.IsAlive)&&unchecked(Environment.TickCount-deviceRefreshAt)>=0){devicesDirty=false;RefreshDevices();} };timer.Start();
-        FormClosing+=delegate(object sender,FormClosingEventArgs e){SavePrefs();if(worker!=null&&worker.IsAlive){closePending=true;e.Cancel=true;RequestStop();}};
+        RefreshDevices();timer.Interval=150;timer.Tick+=delegate{ DrainLog();
+            if(native!=null&&nativePort!=null&&!SerialPort.GetPortNames().Contains(nativePort,StringComparer.OrdinalIgnoreCase)){if(worker!=null&&worker.IsAlive)RequestStop();DetachNative();devicesDirty=true;deviceRefreshAt=unchecked(Environment.TickCount+700);}
+            if(devicesDirty&&(worker==null||!worker.IsAlive)&&unchecked(Environment.TickCount-deviceRefreshAt)>=0){devicesDirty=false;RefreshDevices();}
+            if(native!=null&&native.CreationResult!=int.MinValue&&native.CreationResult<0){GuiConsole.WriteLine("Native monitor enumeration failed: 0x"+native.CreationResult.ToString("X8"));DetachNative();nativeRetryAt=unchecked(Environment.TickCount+5000);}
+            if(nativeMode.Checked&&(worker==null||!worker.IsAlive))SelectNativeMonitor();
+        };timer.Start();
+        FormClosing+=delegate(object sender,FormClosingEventArgs e){SavePrefs();if(worker!=null&&worker.IsAlive){closePending=true;e.Cancel=true;RequestStop();}else DetachNative();};
     }
     static FlowLayoutPanel Row(){return new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};}
     static void ConfigureCombo(ComboBox box,int width,bool editable){box.Width=width;box.DropDownStyle=editable?ComboBoxStyle.DropDown:ComboBoxStyle.DropDownList;}
@@ -185,27 +196,49 @@ public sealed class MainWindow : Form {
     void SavePrefs(){try{
         Directory.CreateDirectory(Path.GetDirectoryName(prefs));
         string device=monitor.SelectedIndex>=0&&monitor.SelectedIndex<monitorNames.Count?monitorNames[monitor.SelectedIndex]:"";
-        File.WriteAllLines(prefs,new[]{"port="+port.Text,"monitor="+device,"mode="+mode.SelectedIndex,"crt="+crtFps.Value,"ds="+dsFps.Value,"dsResolution="+dsResolution.SelectedIndex,"quality="+quality.Value,"budget="+budget.Value,"cursor="+(cursor.Checked?"1":"0"),"stretch="+(stretch.Checked?"1":"0")});
+        File.WriteAllLines(prefs,new[]{"port="+port.Text,"monitor="+device,"mode="+mode.SelectedIndex,"crt="+crtFps.Value,"ds="+dsFps.Value,"dsResolution="+dsResolution.SelectedIndex,"quality="+quality.Value,"budget="+budget.Value,"cursor="+(cursor.Checked?"1":"0"),"stretch="+(stretch.Checked?"1":"0"),"nativeDisplay="+(nativeMode.Checked?"1":"0")});
     }catch(IOException){}catch(UnauthorizedAccessException){}}
+    void DetachNative(){if(native!=null){native.Dispose();native=null;}nativeParent=nativePort=null;}
+    void SyncNative(){
+        if(!nativeMode.Checked){DetachNative();return;}
+        if(worker!=null&&worker.IsAlive)return;
+        string parent;if(!sillyPorts.TryGetValue(port.Text.Trim(),out parent)){DetachNative();return;}
+        if(native!=null&&String.Equals(nativeParent,parent,StringComparison.OrdinalIgnoreCase))return;
+        if(unchecked(Environment.TickCount-nativeRetryAt)<0)return;
+        DetachNative();
+        try{native=new NativeDisplay();native.Attach(parent);nativeParent=parent;nativePort=port.Text.Trim();GuiConsole.WriteLine("Native display: creating monitor for "+nativePort);}
+        catch(Exception e){DetachNative();nativeRetryAt=unchecked(Environment.TickCount+5000);GuiConsole.WriteLine("Native display unavailable: "+e.Message);status.Text="Native driver unavailable";}
+    }
+    void SelectNativeMonitor(){
+        if(native==null)return;string name=NativeDisplay.MonitorName();if(String.IsNullOrEmpty(name))return;
+        int index=monitorNames.IndexOf(name);if(index<0){devicesDirty=true;deviceRefreshAt=Environment.TickCount;return;}
+        if(monitor.SelectedIndex!=index)monitor.SelectedIndex=index;
+    }
     void RefreshDevices(){
+        refreshing=true;try{
         string previous=port.Text; if(string.IsNullOrEmpty(previous))previous=Read("port","");
         string selected=monitor.SelectedIndex>=0&&monitor.SelectedIndex<monitorNames.Count?monitorNames[monitor.SelectedIndex]:Read("monitor","");
         port.Items.Clear();monitor.Items.Clear();monitorNames.Clear();
         string[] ports=SerialPort.GetPortNames();Array.Sort(ports,StringComparer.OrdinalIgnoreCase);port.Items.AddRange(ports);
-        var esp=new List<string>();
+        var esp=new List<string>();sillyPorts.Clear();
         try{using(var search=new ManagementObjectSearcher("SELECT DeviceID, PNPDeviceID, Name FROM Win32_SerialPort"))using(var results=search.Get()){
-            foreach(ManagementObject dev in results){string id=Convert.ToString(dev["DeviceID"]);string pnp=Convert.ToString(dev["PNPDeviceID"]);if(pnp.IndexOf("VID_303A",StringComparison.OrdinalIgnoreCase)>=0&&ports.Contains(id,StringComparer.OrdinalIgnoreCase))esp.Add(id);dev.Dispose();}
+            foreach(ManagementObject dev in results){string id=Convert.ToString(dev["DeviceID"]);string pnp=Convert.ToString(dev["PNPDeviceID"]);if(pnp.IndexOf("VID_303A",StringComparison.OrdinalIgnoreCase)>=0&&ports.Contains(id,StringComparer.OrdinalIgnoreCase)){esp.Add(id);if(NativeDisplay.IsSillyUsb(pnp))sillyPorts[id]=pnp;}dev.Dispose();}
         }}catch(Exception ex){GuiConsole.WriteLine("USB device discovery: "+ex.Message);}
-        port.Text=ports.Contains(previous,StringComparer.OrdinalIgnoreCase)?previous:esp.Count==1?esp[0]:ports.Length==1?ports[0]:"";
+        port.Text=nativeMode.Checked&&sillyPorts.Count==1?sillyPorts.Keys.First():ports.Contains(previous,StringComparer.OrdinalIgnoreCase)?previous:esp.Count==1?esp[0]:ports.Length==1?ports[0]:"";
+        SyncNative();
         int idx=-1,secondary=-1;Screen[] screens=Screen.AllScreens;
         for(int i=0;i<screens.Length;i++){Screen s=screens[i];monitorNames.Add(s.DeviceName);monitor.Items.Add(string.Format("{0}   {1} x {2}   {3}",s.DeviceName,s.Bounds.Width,s.Bounds.Height,s.Primary?"Primary":"Secondary"));if(s.DeviceName==selected)idx=i;if(!s.Primary&&secondary<0)secondary=i;}
         if(screens.Length>0)monitor.SelectedIndex=idx>=0?idx:secondary>=0?secondary:0;
+        if(nativeMode.Checked)SelectNativeMonitor();
+        }finally{refreshing=false;}
     }
     protected override void WndProc(ref Message m){base.WndProc(ref m);if(m.Msg==0x219||m.Msg==0x7E){devicesDirty=true;deviceRefreshAt=unchecked(Environment.TickCount+700);}}
     void ChangeSourceResolution(){if(monitor.SelectedIndex<0)return;string name=monitorNames[monitor.SelectedIndex];try{DisplayResolution.Show(this,name);RefreshDevices();}catch(Exception e){MessageBox.Show(this,e.Message,"Display resolution",MessageBoxButtons.OK,MessageBoxIcon.Warning);}}
     void StartStream(){
         if(worker!=null&&worker.IsAlive)return;
         string com=port.Text.Trim().ToUpperInvariant();if(!Regex.IsMatch(com,@"^COM[0-9]+$")||monitor.SelectedIndex<0){status.Text="Select USB port and monitor";return;}
+        NativeDisplay direct=null;
+        if(nativeMode.Checked){SyncNative();string name=NativeDisplay.MonitorName();if(native==null||String.IsNullOrEmpty(name)||monitorNames[monitor.SelectedIndex]!=name){status.Text="Native monitor not ready";GuiConsole.WriteLine("Native mode requires the installed IddCx driver, administrator rights and a connected Silly Screens USB device. No legacy capture fallback.");return;}direct=native;}
         int monitorIndex=monitor.SelectedIndex,modeIndex=mode.SelectedIndex,renderWidth=dsResolution.SelectedIndex==2?200:dsResolution.SelectedIndex==1?320:400,cf=(int)crtFps.Value,df=(int)dsFps.Value,q=(int)quality.Value,kbps=(int)budget.Value;bool cur=cursor.Checked,st=stretch.Checked,mouse=remoteMouse.Checked,audio=remoteAudio.Checked,hid=remoteHid.Checked;
         if(hid&&MessageBox.Show(this,"Allow the connected 3DS to control the PC gamepad and keyboard? The local Wi-Fi is open; enable only in a trusted environment.","Enable 3DS input",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         if(mouse&&MessageBox.Show(this,"The S3 Wi-Fi is open. Enable PC mouse control only in a trusted environment; a connected client can move/click your mouse. Continue?","Enable remote mouse",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
@@ -217,6 +250,8 @@ public sealed class MainWindow : Form {
                 Type t=EngineLoader.Load(folder);
                 if(GuiConsole.Stopping)return;
                 t.GetMethod("DPI").Invoke(null,null);
+                t.GetField("NativeFrameSource").SetValue(null,direct==null?null:new Func<Bitmap>(direct.Capture));
+                GuiConsole.WriteLine(direct==null?"Source: existing Windows monitor":"Source: native IddCx frame interface (no desktop capture)");
                 EngineLoader.Set(t,"Handheld",modeIndex!=1);EngineLoader.Set(t,"HandheldOnly",modeIndex==0);
                 EngineLoader.Set(t,"HandheldHid",hid);EngineLoader.Set(t,"HandheldAudio",audio);EngineLoader.Set(t,"AllowHandheldMouse",mouse);EngineLoader.Set(t,"HandheldWidth",renderWidth);EngineLoader.Set(t,"HandheldFps",df);EngineLoader.Set(t,"HandheldQuality",q);EngineLoader.Set(t,"HandheldBudgetKbps",kbps);
                 EngineLoader.Set(t,"ColorTest",false);EngineLoader.Set(t,"LegacyCapture",false);EngineLoader.Set(t,"ShowCursor",cur);EngineLoader.Set(t,"Window",2);EngineLoader.Set(t,"UseLaunchCaptureSettings",true);
@@ -249,7 +284,7 @@ public static class SillyScreensProgram {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [STAThread] public static int Main(string[] args) {
         if(args.Length>0&&args[0]=="--self-test"){
-            try{Type t=EngineLoader.Load(AppDomain.CurrentDomain.BaseDirectory);EngineLoader.Set(t,"UseLaunchCaptureSettings",true);t.GetMethod("QuantSelfTest").Invoke(null,null);GuiConsole.Reset();GuiConsole.Key(ConsoleKey.Z);if(!GuiConsole.KeyAvailable||GuiConsole.ReadKey(true).Key!=ConsoleKey.Z||GuiConsole.KeyAvailable)throw new Exception("GUI command queue failed");GuiConsole.Stop();if(!GuiConsole.KeyAvailable||GuiConsole.ReadKey(true).Key!=ConsoleKey.Q)throw new Exception("GUI stop failed");GuiConsole.Reset();if(GuiConsole.KeyAvailable)throw new Exception("GUI reset failed");return 0;}
+            try{NativeDisplay.SelfTest();Type t=EngineLoader.Load(AppDomain.CurrentDomain.BaseDirectory);EngineLoader.Set(t,"UseLaunchCaptureSettings",true);t.GetMethod("QuantSelfTest").Invoke(null,null);GuiConsole.Reset();GuiConsole.Key(ConsoleKey.Z);if(!GuiConsole.KeyAvailable||GuiConsole.ReadKey(true).Key!=ConsoleKey.Z||GuiConsole.KeyAvailable)throw new Exception("GUI command queue failed");GuiConsole.Stop();if(!GuiConsole.KeyAvailable||GuiConsole.ReadKey(true).Key!=ConsoleKey.Q)throw new Exception("GUI stop failed");GuiConsole.Reset();if(GuiConsole.KeyAvailable)throw new Exception("GUI reset failed");return 0;}
             catch(Exception ex){File.WriteAllText(Path.Combine(Path.GetTempPath(),"SillyScreens-self-test-error.txt"),ex.ToString());return 1;}
         }
         bool created;
