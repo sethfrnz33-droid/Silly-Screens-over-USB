@@ -36,16 +36,9 @@ static bool sendPacket(int fd,const uint8_t*p,uint32_t e){
   vTaskDelay(1);
  }
  if(pos!=audio54::BYTES)return false;
- // Receiver ACK bounds queued TCP audio; DSP queue is independently bounded.
- start=millis();
- while(live(e)&&millis()-start<250){
-  uint8_t ack=0;int n=recv(fd,&ack,1,MSG_DONTWAIT);
-  if(n==1)return ack=='A';
-  if(n==0||(errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR))return false;
-  vTaskDelay(1);
- }
- return false;
+ return true;
 }
+
 static void serve(void*){
  uint8_t packet[audio54::BYTES];
  for(;;){
@@ -60,10 +53,17 @@ static void serve(void*){
    if(fd<0){vTaskDelay(pdMS_TO_TICKS(10));continue;}
    if(fcntl(fd,F_SETFL,O_NONBLOCK)<0){close(fd);continue;}
    setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof(yes));clear();online.store(true);
+   // Four 20 ms packets maximum in flight: do not throttle audio to one packet per Wi-Fi RTT.
+   constexpr unsigned window=4;uint32_t sent[window]={};unsigned first=0,count=0;
    while(live(e)){
-    bool have=false;xSemaphoreTake(mutex,portMAX_DELAY);have=queue.pop(packet);xSemaphoreGive(mutex);
-    if(have){if(!sendPacket(fd,packet,e))break;}
-    else{uint8_t probe;int n=recv(fd,&probe,1,MSG_DONTWAIT);if(n>=0||(errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR))break;vTaskDelay(1);}
+    bool progress=false,failed=false;uint8_t replies[window];
+    int n=recv(fd,replies,sizeof(replies),MSG_DONTWAIT);
+    if(n>0){for(int i=0;i<n;i++){if(replies[i]!='A'||!count){failed=true;break;}first=(first+1)%window;--count;}progress=true;}
+    else if(n==0||(errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR))break;
+    if(failed||(count&&millis()-sent[first]>=250))break;
+    if(count<window){bool have=false;xSemaphoreTake(mutex,portMAX_DELAY);have=queue.pop(packet);xSemaphoreGive(mutex);
+     if(have){sent[(first+count)%window]=millis();if(!sendPacket(fd,packet,e))break;++count;progress=true;}}
+    if(!progress)vTaskDelay(1);
    }
    online.store(false);close(fd);clear();
   }
