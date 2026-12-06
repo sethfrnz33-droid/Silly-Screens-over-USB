@@ -147,25 +147,27 @@ public sealed class NativeDisplay : IDisposable {
         if(readerOnly)throw new InvalidOperationException("Frame reader cannot enumerate a device.");
         if(CreatedDevice)return;
         if(!Elevated())throw new InvalidOperationException("Native display requires an administrator session for the development driver.");
-        IntPtr inst=IntPtr.Zero,ids=IntPtr.Zero,desc=IntPtr.Zero,security=IntPtr.Zero;
+        IntPtr inst=IntPtr.Zero,ids=IntPtr.Zero,desc=IntPtr.Zero;
         try{
             inst=Marshal.StringToHGlobalUni(HardwareId);ids=Marshal.StringToHGlobalUni(HardwareId+"\0\0");
             desc=Marshal.StringToHGlobalUni("Silly Screens USB Display");
-            if(!ConvertStringSecurityDescriptorToSecurityDescriptor("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;UD)",1,out security,IntPtr.Zero))throw new Win32Exception(Marshal.GetLastWin32Error(),"ConvertStringSecurityDescriptorToSecurityDescriptor failed");
-            CreateInfo info=new CreateInfo{Size=(uint)Marshal.SizeOf(typeof(CreateInfo)),Instance=inst,HardwareIds=ids,CompatibleIds=ids,Description=desc,Security=security,Capabilities=11};
+            // Match Microsoft IddSampleApp: use the default PDO security descriptor.
+            // The installed INF independently restricts the driver frame interface to BA/SY/UD.
+            CreateInfo info=new CreateInfo{Size=(uint)Marshal.SizeOf(typeof(CreateInfo)),Instance=inst,HardwareIds=ids,CompatibleIds=ids,Description=desc,Security=IntPtr.Zero,Capabilities=11};
             LoadCallback();ResetCallback();
             int hr=SwDeviceCreate(HardwareId,parent,ref info,0,IntPtr.Zero,callbackAddress,callbackContext,out device);
             EnumerationParent=parent;
-            if(hr==unchecked((int)0x8007007E)){
+            if(hr==unchecked((int)0x8007007E)||hr==unchecked((int)0x80070057)){
+                int parentResult=hr;
                 // Microsoft IddSampleApp uses the root parent. Keep USB presence
                 // gating and handle lifetime in the host even in this fallback.
                 device=IntPtr.Zero;ResetCallback();
                 EnumerationParent=@"HTREE\ROOT\0";
                 hr=SwDeviceCreate(HardwareId,EnumerationParent,ref info,0,IntPtr.Zero,callbackAddress,callbackContext,out device);
-                if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate USB parent failed 0x8007007E; root parent failed 0x"+hr.ToString("X8"),hr);}
+                if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate (default PDO security, cbSize="+info.Size+") USB parent failed 0x"+parentResult.ToString("X8")+"; root parent failed 0x"+hr.ToString("X8"),hr);}
             }
             if(hr<0){device=IntPtr.Zero;throw new COMException("SwDeviceCreate("+parent+") failed: 0x"+hr.ToString("X8"),hr);}
-        }catch{if(device!=IntPtr.Zero){SwDeviceClose(device);device=IntPtr.Zero;}ReleaseCallback();throw;}finally{if(security!=IntPtr.Zero)LocalFree(security);if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
+        }catch{if(device!=IntPtr.Zero){SwDeviceClose(device);device=IntPtr.Zero;}ReleaseCallback();throw;}finally{if(desc!=IntPtr.Zero)Marshal.FreeHGlobal(desc);if(ids!=IntPtr.Zero)Marshal.FreeHGlobal(ids);if(inst!=IntPtr.Zero)Marshal.FreeHGlobal(inst);}
     }
     public static string MonitorName(){
         for(uint i=0;i<64;i++){
@@ -225,6 +227,7 @@ public sealed class NativeDisplay : IDisposable {
         }
     }
     public static void SelfTest(){
+        if(IntPtr.Size==8&&(Marshal.SizeOf(typeof(CreateInfo))!=72||Marshal.OffsetOf(typeof(CreateInfo),"Instance").ToInt32()!=8||Marshal.OffsetOf(typeof(CreateInfo),"Capabilities").ToInt32()!=40||Marshal.OffsetOf(typeof(CreateInfo),"Security").ToInt32()!=64))throw new Exception("SW_DEVICE_CREATE_INFO x64 ABI mismatch");
         using(var owner=new NativeDisplay()){
             owner.LoadCallback();
             var invoke=(Created)Marshal.GetDelegateForFunctionPointer(owner.callbackAddress,typeof(Created));
