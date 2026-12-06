@@ -18,7 +18,8 @@ static const uint8_t input55_config[]={
  TUD_HID_DESCRIPTOR(2,5,HID_ITF_PROTOCOL_NONE,sizeof(input55_descriptor),0x83,16,1)
 };
 static char input55_serial[13];
-static const char* input55_strings[]={ (const char[]){0x09,0x04},"Silly Screens","Silly Screens USB",input55_serial,"Video CDC","3DS controller"};
+static const char input55_language[]={0x09,0x04};
+static const char* input55_strings[]={ input55_language,"Silly Screens","Silly Screens USB",input55_serial,"Video CDC","3DS controller"};
 extern "C" const uint8_t* tud_hid_descriptor_report_cb(uint8_t){return input55_descriptor;}
 extern "C" uint16_t tud_hid_get_report_cb(uint8_t,uint8_t,hid_report_type_t,uint8_t*,uint16_t){return 0;}
 extern "C" void tud_hid_set_report_cb(uint8_t,uint8_t,hid_report_type_t,const uint8_t*,uint16_t){}
