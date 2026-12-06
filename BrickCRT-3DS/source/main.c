@@ -21,7 +21,7 @@
 #define SERVER "192.168.83.1"
 #define PORT 4778
 static uint8_t jpeg[MAX_JPEG];
-static bool gaming=true,mouseEnabled=false;
+static bool gaming=true,mouseEnabled=false,audioWanted=true;
 static unsigned screenMode=SS_MENU,extraButtons=0;static uint8_t keyboardModifiers=0,keyUsage=0;
 static int rightX=0,rightY=0;static bool rightTouch=false,uiDirty=true,keysArmed=false;
 static uint32_t physicalHeld=0;static double avgNet=0,avgDecode=0,avgDisplay=0;static int circleX=0,circleY=0;
@@ -135,7 +135,8 @@ static void bottom(bool paused,double fps,double mbps){
   printf("\x1b[13;1H Touch area below tabs = trackpad");
  }else{
   struct in_addr ip;ip.s_addr=(uint32_t)gethostid();printf("\x1b[5;1HWi-Fi %u/3 | %s",(unsigned)osGetWifiStrength(),inet_ntoa(ip));
-  printf("\x1b[7;1H%s\nLast: %s\nErr %d | Seq %lu\n%.2f Mbps | bad %u\nAudio %s | packets %u | drops %u",status,lastFailure,lastError,(unsigned long)seq,mbps,bad,audio_running()?"ON":"OFF",audio_packets(),audio_drops());
+  printf("\x1b[7;1H%s\nLast: %s\nErr %d | Seq %lu\n%.2f Mbps | bad %u\nAudio %s | packets %u | drops %u",status,lastFailure,lastError,(unsigned long)seq,mbps,bad,audio_connected()?"LINK":audio_running()?"WAIT":audioWanted?"ERR":"OFF",audio_packets(),audio_drops());
+  if(audioWanted&&!audio_running())printf("\x1b[12;1H DSP error %08X",audio_error());
   printf("\x1b[13;1H Net %.1f Decode %.1f Render %.1f ms",avgNet,avgDecode,avgDisplay);
   printf("\x1b[16;1H GAME/VIDEO      RECONNECT");
   printf("\x1b[20;1H AUDIO           %s",paused?"RESUME":"PAUSE");
@@ -157,7 +158,7 @@ int main(void){
    if(touch.py<24){setMode(touch.px/80);}
    else if(screenMode==SS_MENU){
     if(touch.py>=112&&touch.py<144){if(touch.px<160){gaming=!gaming;paused=false;disconnect("Stream mode changed");retry=0;}else{paused=false;disconnect("Reconnecting");retry=0;}}
-    else if(touch.py>=144&&touch.py<176){if(touch.px<160){if(audio_running())audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}else{paused=!paused;if(paused){audio_stop();disconnect("Paused");}else retry=0;}}
+    else if(touch.py>=144&&touch.py<176){if(touch.px<160){audioWanted=!audioWanted;if(!audioWanted)audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}else{paused=!paused;if(paused){audio_stop();disconnect("Paused");}else{retry=0;if(audioWanted&&!audio_running())audio_start();}}}
     else if(touch.py>=176&&touch.py<208&&touch.px<160)quit=true;
     uiDirty=true;
    }else if(screenMode==SS_GAMEPAD){
@@ -177,7 +178,7 @@ int main(void){
   if(screenMode==SS_MOUSE&&trackTouch&&(physicalHeld&KEY_TOUCH)){trackDX=ss_clamp(trackDX+((int)touch.px-trackX)*3,-512,512);trackDY=ss_clamp(trackDY+((int)touch.py-trackY)*3,-512,512);trackX=touch.px;trackY=touch.py;}
   if(up&KEY_TOUCH){trackTouch=false;rightTouch=false;rightX=rightY=0;keyUsage=0;uiDirty=true;}
   // Physical buttons are exclusively game inputs while the PAD tab is active.
-  if(screenMode==SS_MENU){if(down&KEY_START)quit=true;if(down&KEY_A){paused=false;disconnect("Reconnecting");retry=0;}if(down&KEY_B){paused=!paused;if(paused){audio_stop();disconnect("Paused");}else retry=0;}if(down&KEY_X){gaming=!gaming;paused=false;disconnect("Stream mode changed");retry=0;}if(down&KEY_SELECT){if(audio_running())audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}}
+  if(screenMode==SS_MENU){if(down&KEY_START)quit=true;if(down&KEY_A){paused=false;disconnect("Reconnecting");retry=0;}if(down&KEY_B){paused=!paused;if(paused){audio_stop();disconnect("Paused");}else{retry=0;if(audioWanted&&!audio_running())audio_start();}}if(down&KEY_X){gaming=!gaming;paused=false;disconnect("Stream mode changed");retry=0;}if(down&KEY_SELECT){audioWanted=!audioWanted;if(!audioWanted)audio_stop();else if(!audio_start())strcpy(status,"DSP unavailable");}}
   if(!paused&&!quit)tick();
   uint64_t time=now();if(time-report>=1000){double sec=(time-report)/1000.0;fps=frames/sec;mbps=bytes*8.0/sec/1000000.0;if(timed){avgNet=netMs/(double)timed;avgDecode=decodeMs/(double)timed;avgDisplay=displayMs/(double)timed;}frames=0;bytes=0;timed=0;netMs=headerMs=bodyMs=decodeMs=displayMs=0;report=time;uiDirty=true;}
   if(uiDirty||((screenMode==SS_GAMEPAD)&&time-drawAt>=100)){bottom(paused,fps,mbps);drawAt=time;uiDirty=false;}
