@@ -495,11 +495,12 @@ public static class BrickCapture {
     public volatile bool Stop;
     public volatile Exception Error;
     public bool Reported;
+    public long CapturedPackets,DroppedPackets,SentPackets;
     readonly object gate=new object();
     readonly Queue<byte[]> packets=new Queue<byte[]>();
     byte[] packet=new byte[1920];int used=0;
     public byte[] Take(){lock(gate){if(!dsAudioOnline){packets.Clear();return null;}return packets.Count>0?packets.Dequeue():null;}}
-    void Feed(byte[] b){if(!dsAudioOnline){used=0;lock(gate)packets.Clear();return;}int pos=0;while(pos<b.Length){int n=Math.Min(packet.Length-used,b.Length-pos);Buffer.BlockCopy(b,pos,packet,used,n);pos+=n;used+=n;if(used==packet.Length){lock(gate){while(packets.Count>=2)packets.Dequeue();packets.Enqueue(packet);}packet=new byte[1920];used=0;}}}
+    void Feed(byte[] b){if(!dsAudioOnline){used=0;lock(gate)packets.Clear();return;}int pos=0;while(pos<b.Length){int n=Math.Min(packet.Length-used,b.Length-pos);Buffer.BlockCopy(b,pos,packet,used,n);pos+=n;used+=n;if(used==packet.Length){lock(gate){while(packets.Count>=6){packets.Dequeue();Interlocked.Increment(ref DroppedPackets);}packets.Enqueue(packet);Interlocked.Increment(ref CapturedPackets);}packet=new byte[1920];used=0;}}}
     static void Check(int hr){if(hr<0)Marshal.ThrowExceptionForHR(hr);}
     static void Release(object o){if(o!=null&&Marshal.IsComObject(o))Marshal.ReleaseComObject(o);}
     public void Run(){
@@ -614,7 +615,7 @@ public static class BrickCapture {
         while(usb.BytesToRead>=5){byte[] m=ReadRecord(usb,1000);if(!Diagnostic(m))AcceptAck(m,pending,ref displayed,ref bytes);}
         if(dsPending!=0&&NowMs()-dsSentAt>3500)throw new IOException("3DS upload ACK timed out");
         if(handheld!=null&&dsDiag&&NowMs()-dsDiagAt>5000)throw new IOException("S3 telemetry stalled; restarting USB session");
-        if(audio!=null){if(audio.Error!=null&&!audio.Reported){Console.WriteLine("Audio unavailable: "+audio.Error.Message);audio.Reported=true;}byte[] pcm=audio.Take();if(dsAudioOnline&&pcm!=null){int outstanding=dsBytes;foreach(Pending item in pending)outstanding+=item.Bytes;if(outstanding+1932<=MaxOutstanding){byte[] wire=new byte[1932];wire[0]=66;wire[1]=65;wire[2]=53;wire[3]=52;Put32(wire,4,++audioSeq);Put32(wire,8,1920);Buffer.BlockCopy(pcm,0,wire,12,1920);WriteUSB(usb,wire,"3DS audio upload");}}}
+        if(audio!=null){if(audio.Error!=null&&!audio.Reported){Console.WriteLine("Audio unavailable: "+audio.Error.Message);audio.Reported=true;}int outstanding=dsBytes;foreach(Pending item in pending)outstanding+=item.Bytes;for(int burst=0;dsAudioOnline&&burst<3&&outstanding+1932<=MaxOutstanding;burst++){byte[] pcm=audio.Take();if(pcm==null)break;byte[] wire=new byte[1932];wire[0]=66;wire[1]=65;wire[2]=53;wire[3]=52;Put32(wire,4,++audioSeq);Put32(wire,8,1920);Buffer.BlockCopy(pcm,0,wire,12,1920);WriteUSB(usb,wire,"3DS audio upload");Interlocked.Increment(ref audio.SentPackets);}}
         if(handheld!=null){lock(handheld.Gate){if(handheld.Error!=null)throw new IOException("3DS capture failed",handheld.Error);}SendHandheld(usb,handheld,pending);}
         // A full CRT window must not block 3DS credits, USB ACK draining or diagnostics.
         if(pending.Count>0&&NowMs()-pending.Peek().SentAt>9000)throw new IOException("CRT display ACK timed out after USB write completed");
@@ -635,6 +636,7 @@ public static class BrickCapture {
         }
         if(!sentCrt)Thread.Sleep(HandheldOnly?1:2);
         if(stats.ElapsedMilliseconds>=2000){
+          if(audio!=null)Console.WriteLine("3DS audio | captured {0} | sent {1} | host drops {2}",Interlocked.Read(ref audio.CapturedPackets),Interlocked.Read(ref audio.SentPackets),Interlocked.Read(ref audio.DroppedPackets));
           int dropped;double captureMs;lock(latest.Gate){dropped=latest.Dropped;latest.Dropped=0;captureMs=latest.CaptureMs;}
           if(!HandheldOnly)Console.WriteLine("ACKed updates {0:F1} FPS | {1:F2} Mbit/s | payload {2:F1} KB | capture {3:F1} ms | stale captures {4} | in flight {5}",displayed*1000.0/stats.ElapsedMilliseconds,bytes*8.0/stats.ElapsedMilliseconds/1000.0,bytes/1024.0/Math.Max(1,displayed),captureMs,dropped,pending.Count);
           if(!HandheldOnly)Console.WriteLine("USB complete-frame write {0:F1} ms | frames sent {1}",usbWriteMs/Math.Max(1,sentFrames),sentFrames);
